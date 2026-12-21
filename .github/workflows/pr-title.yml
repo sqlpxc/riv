@@ -1,0 +1,46 @@
+name: PR title and commits
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check PR title and commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require type(scope) and an English subject
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              pr = json.load(event)["pull_request"]
+          path = f"repos/{os.environ['GITHUB_REPOSITORY']}/pulls/{pr['number']}/commits?per_page=100"
+          pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", path]))
+          commits = [item for page in pages for item in page]
+          if len(commits) != pr["commits"]:
+              raise SystemExit("Could not check every commit. Re-run the job or split the pull request.")
+
+          pattern = re.compile(
+              r"(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)"
+              r"\([a-z0-9][a-z0-9-]*(?:,[a-z0-9][a-z0-9-]*)*\): [A-Za-z0-9][ -~]*"
+          )
+          titles = [("PR title", pr["title"])]
+          titles.extend((c["sha"][:12], c["commit"]["message"].split("\n", 1)[0]) for c in commits)
+          for label, title in titles:
+              if not pattern.fullmatch(title) or title != title.rstrip():
+                  raise SystemExit(f"{label}: use an English title like 'fix(hybrid): reject a stale reference'")
