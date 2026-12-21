@@ -44,7 +44,11 @@ Core can copy intact text and translated pixels. A changing plot leaves fewer pi
 - **CPU:** [`paced`](../core/examples/paced.rs) measures `ready_ns − start_ns` for `Encoder::encode` with four workers and RGB24 preloaded in RAM. [`stages`](../core/examples/stages.rs) separately checked every decoded pixel and the packet lengths matched the timed runs.
 - **NVENC:** [`pace`](../gpu/examples/pace.rs) measures `video_ns` from a preloaded BGRA texture through D3D11 conversion to NV12 and synchronous bitstream retrieval. Settings: P4, ultra-low latency, CBR, no lookahead or B-frames, FIFO. Record framing and CRC were checked before software decoding with PyAV 16.1.0.
 - **Scope:** No capture, initial upload, GPU-to-CPU pixel readback, network, decoding or display is timed. If capture produces GPU textures, a CPU encoder may also need readback and pixel conversion. These timings do not predict end-to-end latency or CPU utilization.
-- **Aggregation:** For each encoder and target, pool the frame times from both passes over the four desktop clips. Compute the median and linearly interpolated 95th percentile across all 960 samples. Divide nanoseconds by 1,000,000 for milliseconds. Payload sizes matched across passes, so count only one pass (480 frames). Subtract 4 bytes per frame from `paced`'s `bytes` column for the packet length, or 13 bytes per frame from `pace`'s `bytes` column for the Hybrid envelope. MB is decimal.
+
+To check the README against the [per-frame measurements (CSV)](../bench/results/cpu-nvenc.csv), filter to `nvenc_kbps = 8000` and exclude `shader`. For each encoder:
+
+1. Combine `*_ns_1` and `*_ns_2` from both passes. Compute the median and linearly interpolated 95th percentile across the 960 samples, then divide by 1,000,000 to get milliseconds.
+2. Sum `*_bytes` once across the 480 frames. Both passes produced identical sizes. The CSV already excludes the 4-byte packet length reported by `paced` and the 13-byte Hybrid envelope reported by `pace`. MB is decimal.
 
 ### Replay the CPU and NVENC tests
 
@@ -100,7 +104,7 @@ We reran all four CPU codecs on the desktop clips with [RIV v0.1.0](https://gith
 | HEVC (x265) | FFmpeg HEVC | 4,741,041 | 16.45 | 3.71 |
 | AV1 (libaom) | dav1d | 5,849,057 | 33.76 | 5.05 |
 
-For each codec and pass, sum `enc_wall_s` across the four clips, multiply by 1,000 and divide by 144. Take the median of those four averages. Repeat separately for `dec_wall_s`. The README uses decimal MB (1,000,000 bytes).
+In the [four-pass measurements (CSV)](../bench/results/desktop/results.csv), group by `codec` and `run`. Sum `enc_wall_s` across the four clips, multiply by 1,000 and divide by 144. Take the median of those four averages for each codec. Repeat separately for `dec_wall_s`. The README uses decimal MB (1,000,000 bytes).
 
 These are **command-line wall times**, including process startup, file I/O and any pixel format conversion. Each clip starts a new encoder and decoder process. Short clips make startup costs significant; these numbers do not measure in-process codec latency.
 
