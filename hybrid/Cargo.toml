@@ -1,0 +1,12 @@
+[package]
+name = "riv-hybrid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "RIV Hybrid: adaptive screen and video transport"
+
+[dependencies]
+crc32fast.workspace = true
+rayon-core = "1.13"
+riv-core.workspace = true
