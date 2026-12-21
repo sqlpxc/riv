@@ -1,14 +1,27 @@
 # RIV — Real-time Interactive Video
 
-[English](README.md) · [协议格式](docs/README.md) · [Rust 接入](hybrid/README.md#rust-integration) · [性能对比](docs/performance.md) · [复现实验](bench/README.md)
+[English](README.md) · [快速开始](#快速开始) · [性能对比](#性能对比) · [Rust 接入](hybrid/README.md#rust-integration) · [协议格式](docs/README.md) · [复现实验](bench/README.md)
 
 RIV（实时交互视频）是一套面向远程桌面等交互场景的视频传输协议及其 Rust 参考实现。画面不变时通常不发包，编辑文字和滚动文档时优先发送无损增量，连续运动时可切换到 AV1、HEVC 或 H.264。
 
-**播放窗口视频时，桌面文字仍能无损。** [空间分区模式](hybrid/README.md#spatial-encoding)可以自动识别一个不透明视频矩形，也可由应用指定位置。视频单独裁剪编码，框外桌面继续无损更新，接收端将两层一起显示。自动检测是启发式的，框内字幕等内容仍可能有损；底图超预算时可以回退到全屏视频。
+**窗口里播放视频，窗口外的文字仍能无损。** [空间分区模式](hybrid/README.md#spatial-encoding)将视频窗口单独裁剪编码，框外桌面继续无损更新。即使切到全屏视频，两端也会保留最后一张无损桌面，切回编辑器时可以接着发增量。
 
-**切到视频后，两端仍保留最后一张无损桌面。** 例如，从编辑器切到视频再切回来，只要原来的参考图仍然有效，发送端就可以接着发送增量，不必重传整个桌面。解码后的视频画面不参与无损预测。
+## 性能对比
 
-项目处于实验阶段，提供编解码库、会话协议和本地回放工具，不包含桌面采集、键鼠控制或可直接部署的远程桌面服务。
+**1080p60 桌面：RIV Core 在 CPU 上的编码耗时中位数为 0.73 ms/帧，全部 480 帧逐像素无损。** 测试覆盖打字、滚动文档、拖动窗口和图表更新四组合成片段。相比目标码率为 8 Mbps 的三种 NVENC 硬件编码，RIV Core 的数据量减少了 **33.5%–51.5%**。
+
+| 编码格式 | 编码硬件 | 每帧耗时中位数 | 每帧耗时 P95 | 编码数据量 |
+| --- | --- | ---: | ---: | ---: |
+| **RIV Core** | **CPU** | **0.73 ms** | **1.43 ms** | **3.23 MB** |
+| H.264 | NVENC | 3.03 ms | 3.93 ms | 6.35 MB |
+| HEVC | NVENC | 3.45 ms | 5.14 ms | 4.85 MB |
+| AV1 | NVENC | 2.87 ms | 4.24 ms | 6.66 MB |
+
+RIV Core 在 Intel Core i9-13980HX 上用 4 个工作线程无损编码 RGB24；RTX 4080 Laptop GPU 使用 NVENC P4 预设有损编码 4:2:0 视频。输入已分别预载到内存和显存。表中耗时只覆盖编码，不代表端到端延迟，两种方案也不是等画质比较。
+
+**什么时候 NVENC 更合适？** 将目标码率降至 4 Mbps，同一组桌面画面用 HEVC 编码只需 3.10 MB，略小于 RIV Core。换成一段 120 帧的全屏合成动画，8 Mbps 的 NVENC AV1 既快又省：每帧耗时中位数为 2.80 ms，总计 2.01 MB；无损的 RIV Core 则为 5.70 ms、203.55 MB。这也是 [RIV Hybrid](hybrid/README.md) 在持续运动时切换到视频编码的原因。
+
+[分场景与码率对比](docs/performance.md#riv-core-versus-nvenc) · [复现测试](docs/performance.md#replay-the-cpu-and-nvenc-tests) · [更多性能测试](#更多性能测试)
 
 ## 快速开始
 
@@ -29,6 +42,8 @@ tick=3 base=1 bytes=50
 
 ## 在项目中使用
 
+项目处于实验阶段，提供编解码库、会话协议和本地回放工具，不包含桌面采集、键鼠控制或可直接部署的远程桌面服务。
+
 在 `Cargo.toml` 里添加 `riv-hybrid` 即可使用会话协议和 Core。Windows x64 的 GPU 后端可选：
 
 ```toml
@@ -40,16 +55,6 @@ riv-gpu = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.0" }
 ```
 
 收发端请使用同一版本。已有传输通道的应用可参考[消息收发和画布更新](hybrid/README.md#ordered-messages-and-native-canvas-output)。[发布页](https://github.com/sqlpxc/riv/releases)提供 Windows 和 Linux x64 回放工具、浏览器解码器及 SHA-256 校验值。
-
-## 性能对比
-
-在[六组 1080p 合成窗口回放](docs/performance.md#spatial-versus-whole-frame-hybrid)中，D3D11/NVENC AV1 自动分区相比整帧切换少用 34.83% 的媒体记录字节，720 个播放帧的窗口外区域全部逐像素一致。发送端处理时间中位数从 3.32 ms 降至 2.67 ms，但大窗口略慢，首次创建裁剪编码器也可能产生延迟尖峰。两种策略的视频码率分配不同，以上不是等码率或端到端延迟比较。
-
-在 4 组 1280×720 合成桌面片段（编辑、滚动、拖动窗口、绘图）中，RIV Core 的无损输出合计为 892,229 字节，比此次测试中最小的外部对照 x264 RGB 少 79.16%。但在 `mandelbrot` 分形缩放场景中，RIV Core 比 x265 多用 76.86% 的字节。所有参与比较的无损输出都通过了 RGB 长度和 SHA-256 校验。
-
-另一项 1080p 测试在编辑器和视频之间切换。相比全程使用 NVENC 视频编码，Hybrid 的记录字节数减少了 52.48%–69.07%，并且无损还原了编辑器画面。这两种策略的画质不同，不能视为等画质比较。
-
-这些是特定预设下的本机结果，不是端到端延迟或实际网络带宽。详见[逐场景数据与 Hybrid 视频切换对比](docs/performance.md)。
 
 ## 项目结构
 
@@ -70,6 +75,35 @@ cargo run --locked -p riv-hybrid -- --help
 ```
 
 开发阶段仅维护当前[协议格式](docs/README.md)，收发端需同步更新。双方只协商视频编码器，列字典首帧和滚动图集由发送端自动选择。
+
+## 更多性能测试
+
+### 1080p 桌面与视频：CPU + NVIDIA NVENC 硬件编码
+
+在[编辑器与全屏视频切换测试](docs/performance.md#hybrid-versus-video-only)中，两种方案都使用 RTX 4080 Laptop GPU 的 NVENC 硬件编码器。全程视频方案把每个变化帧交给 NVENC；RIV Hybrid 用 CPU 无损编码编辑器画面，只把视频片段交给 NVENC。两种方案均用 CPU 软件解码验证。
+
+| 视频格式 | 全程视频（NVENC） | RIV Hybrid（CPU + NVENC） | 媒体记录体积减少 |
+| --- | ---: | ---: | ---: |
+| AV1 | 1,540,970 B | **476,632 B** | **69.07%** |
+| HEVC | 939,478 B | **446,405 B** | **52.48%** |
+| H.264 | 1,200,942 B | **467,551 B** | **61.07%** |
+
+两次切回编辑器，分别只需 **274 字节和 358 字节**就能无损还原画面。两种策略的画质不同，表中比较的是数据量，不是 CPU 和显卡的编码速度。
+
+在另一组[窗口播放视频测试](docs/performance.md#spatial-versus-whole-frame-hybrid)中，D3D11 检测画面变化，NVENC 对裁剪后的视频窗口以较低的目标码率做 AV1 硬件编码，CPU 通过 RIV Core 无损编码窗口外的桌面。**全部 720 个播放帧**的窗口外像素都与原图一致，媒体记录体积比整帧切换减少了 **34.83%**。
+
+### 720p 无损桌面：纯 CPU 软编软解
+
+**RIV Core 的无损输出比 x264 RGB 小 79.16%。** 四种方案解码后的 144 帧合成桌面画面都与原图逐像素一致。
+
+| CPU 编码器（无损 RGB24） | CPU 解码器 | 编码总体积 | 每帧编码耗时 | 每帧解码耗时 |
+| --- | --- | ---: | ---: | ---: |
+| **RIV Core** | RIV Core | **0.89 MB** | **1.17 ms** | **1.20 ms** |
+| H.264（x264 RGB） | FFmpeg H.264 | 4.28 MB | 3.43 ms | 4.34 ms |
+| HEVC（x265） | FFmpeg HEVC | 4.74 MB | 16.45 ms | 3.71 ms |
+| AV1（libaom） | dav1d | 5.85 MB | 33.76 ms | 5.05 ms |
+
+与上方预载画面的 1080p 测试不同，这里的耗时包含进程启动和文件读写。测试使用 Intel Core i9-13980HX，设为 4 线程，取 4 轮测试的中位数。详见[测试方法](docs/performance.md#desktop-cli-timings)和[全部 10 个场景](docs/performance.md#encoded-size-by-scene)，其中分形缩放场景下 x265 的体积更小。
 
 ## 安全与贡献
 

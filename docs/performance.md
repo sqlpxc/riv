@@ -1,8 +1,70 @@
 # RIV performance comparison
 
-[Project overview](../README.md) · [Benchmark guide](../bench/README.md) · [External baselines](../bench/results/lossless/results.csv) · [Hybrid measurements](../bench/results/hybrid.json)
+[Project overview](../README.md) · [CPU vs NVENC](#riv-core-versus-nvenc) · [Lossless CPU timings](#desktop-cli-timings) · [Benchmark guide](../bench/README.md) · [Hybrid measurements](../bench/results/hybrid.json)
 
 These experiments use synthetic clips and count encoded bytes, not capture-to-display latency or network traffic.
+
+| Test | Encoding | Decoding for verification |
+| --- | --- | --- |
+| [1080p desktop and animation](#riv-core-versus-nvenc) | Lossless RIV Core on CPU versus lossy H.264, HEVC and AV1 on NVENC | CPU: RIV Core, FFmpeg H.264/HEVC or dav1d |
+| [720p lossless RGB24](#lossless-rgb24) | CPU only: RIV Core, x264 RGB, x265 or libaom | CPU: RIV Core, FFmpeg H.264/HEVC or dav1d |
+| [1080p editor and full-screen video](#hybrid-versus-video-only) | NVENC for all video via PyAV; Hybrid uses RIV Core on the CPU for lossless desktop updates | CPU: RIV Core and PyAV software decoders |
+| [1080p video windows](#spatial-versus-whole-frame-hybrid) | D3D11 change detection, NVENC for AV1 video, RIV Core on the CPU for lossless updates | CPU: RIV Core and dav1d via PyAV |
+
+## RIV Core versus NVENC
+
+The [README comparison](../README.md#performance) replays the same four synthetic 1920×1080 clips at 60 Hz: typing, scrolling a document, dragging a window and updating a chart. Each clip starts a new stream and contributes 120 frames, including its first frame. **RIV Core runs on the CPU without a video backend.** Each NVENC run encodes every frame as video, with no Hybrid switching or spatial partitioning.
+
+| Encoder | Median at 8 Mbps | P95 at 8 Mbps | Payload at 8 Mbps | Payload at 4 Mbps |
+| --- | ---: | ---: | ---: | ---: |
+| **RIV Core (CPU)** | **0.73 ms** | **1.43 ms** | **3,230,233 B** | 3,230,233 B |
+| H.264 (NVENC) | 3.03 ms | 3.93 ms | 6,345,987 B | 3,598,977 B |
+| HEVC (NVENC) | 3.45 ms | 5.14 ms | 4,853,944 B | **3,103,539 B** |
+| AV1 (NVENC) | 2.87 ms | 4.24 ms | 6,656,255 B | 3,328,740 B |
+
+The targets apply **only to NVENC**. Core reproduces the input RGB24 exactly and has no fixed bitrate. NVENC encodes lossy NV12 (4:2:0), so the table compares two practical choices, not equal-quality streams. At 8 Mbps, Core used 49.10% fewer bytes than H.264, 33.45% fewer than HEVC and 51.47% fewer than AV1. At 4 Mbps, HEVC used fewer bytes than Core.
+
+### Where the difference comes from
+
+Payload bytes per 120-frame clip, with NVENC targeting 8 Mbps. The first four rows make up the desktop total. The last row is a separate full-screen procedural animation, **not** part of that total.
+
+| Scene | RIV Core (CPU) | H.264 (NVENC) | HEVC (NVENC) | AV1 (NVENC) |
+| --- | ---: | ---: | ---: | ---: |
+| `edit` | **205,665** | 1,173,734 | 1,495,682 | 1,423,553 |
+| `scroll` | **491,770** | 1,695,163 | 672,789 | 1,418,366 |
+| `drag` | **725,277** | 1,724,392 | 954,696 | 1,902,519 |
+| `plot` | 1,807,521 | 1,752,698 | **1,730,777** | 1,911,817 |
+| `shader` | 203,553,470 | 1,916,661 | **1,874,323** | 2,006,806 |
+
+Core can copy intact text and translated pixels. A changing plot leaves fewer pixels to reuse, and `shader` changes almost the entire picture. On `shader`, the median encode time was 5.70 ms for Core versus 3.10 ms for H.264, 3.51 ms for HEVC and 2.80 ms for AV1. This is the case for [switching to video](#hybrid-versus-video-only), not for sending every animation frame losslessly.
+
+### Timing and byte accounting
+
+- **Host:** Windows 11 x64, Intel Core i9-13980HX, RTX 4080 Laptop GPU, driver 621.01. [RIV v0.1.0](https://github.com/sqlpxc/riv/tree/v0.1.0), Rust 1.100.1 release builds. Two passes per target, rotating encoder order, with no dropped frames.
+- **CPU:** [`paced`](../core/examples/paced.rs) measures `ready_ns − start_ns` for `Encoder::encode` with four workers and RGB24 preloaded in RAM. [`stages`](../core/examples/stages.rs) separately checked every decoded pixel and the packet lengths matched the timed runs.
+- **NVENC:** [`pace`](../gpu/examples/pace.rs) measures `video_ns` from a preloaded BGRA texture through D3D11 conversion to NV12 and synchronous bitstream retrieval. Settings: P4, ultra-low latency, CBR, no lookahead or B-frames, FIFO. Record framing and CRC were checked before software decoding with PyAV 16.1.0.
+- **Scope:** No capture, initial upload, GPU-to-CPU pixel readback, network, decoding or display is timed. If capture produces GPU textures, a CPU encoder may also need readback and pixel conversion. These timings do not predict end-to-end latency or CPU utilization.
+
+To check the README against the [per-frame measurements (CSV)](../bench/results/cpu-nvenc.csv), filter to `nvenc_kbps = 8000` and exclude `shader`. For each encoder:
+
+1. Combine `*_ns_1` and `*_ns_2` from both passes. Compute the median and linearly interpolated 95th percentile across the 960 samples, then divide by 1,000,000 to get milliseconds.
+2. Sum `*_bytes` once across the 480 frames. Both passes produced identical sizes. The CSV already excludes the 4-byte packet length reported by `paced` and the 13-byte Hybrid envelope reported by `pace`. MB is decimal.
+
+### Replay the CPU and NVENC tests
+
+On Windows x64 with NVENC, follow the [GPU prerequisites](../gpu/README.md#hardware-checks) and run from the repository root. These commands generate the inputs and replay one scene with each encoder:
+
+```powershell
+cargo build --locked --release --workspace --bins --examples
+python bench/lossless.py runs/direct --width 1920 --height 1080 --fps 60 --frames 120 --seed 1749 --threads 4 --scenes edit scroll drag plot shader --codecs riv-par --keep-source
+$src = "runs/direct/edit/source.rgb"
+.\target\release\examples\paced.exe 1920 1080 $src 60 4 1
+foreach ($codec in "h264", "hevc", "av1") {
+    .\target\release\examples\pace.exe 1920 1080 60 8000 $codec video fifo 1 0 $src "runs/direct/edit/$codec.hybrid.riv" p4
+}
+```
+
+Repeat with the other scene directories and fresh output names. Use `4000` instead of `8000` for the lower video target. Do not use the file-based CLI wall times from `lossless.py` in this comparison.
 
 ## Spatial versus whole-frame Hybrid
 
@@ -30,6 +92,23 @@ With the separate PyAV/NVENC CLI path, the same inputs used 13,705,253 → 7,520
 The four [desktop scenes](../bench/scenes.py) cover typing, document scrolling, window dragging and an animated plot. Each clip starts independently and contains 36 frames at 1280×720. Across these 144 frames, RIV Core used **892,229 bytes**, 79.16% fewer than x264 RGB (4,281,746 bytes), the smallest external total.
 
 First frames account for 449,270 of Core's bytes. On `scroll`, the first picture used 174,531 bytes and the next 35 updates together used 31,546 bytes. The [scroll atlas](core.md#scroll-atlas) lets the encoder reuse parts of the first picture for newly exposed rows.
+
+### Desktop CLI timings
+
+We reran all four CPU codecs on the desktop clips with [RIV v0.1.0](https://github.com/sqlpxc/riv/tree/v0.1.0) and the [settings below](#settings-and-validation). Each codec ran first, second, third and last once across four passes. All 64 reconstructions matched the source RGB length and SHA-256. For each scene and codec, the encoded stream was identical across passes.
+
+| CPU encoder | CPU decoder | Bytes per 144 frames | Encode, ms/frame | Decode, ms/frame |
+| --- | --- | ---: | ---: | ---: |
+| **RIV Core** | RIV Core | **892,229** | **1.17** | **1.20** |
+| H.264 (x264 RGB) | FFmpeg H.264 | 4,281,746 | 3.43 | 4.34 |
+| HEVC (x265) | FFmpeg HEVC | 4,741,041 | 16.45 | 3.71 |
+| AV1 (libaom) | dav1d | 5,849,057 | 33.76 | 5.05 |
+
+In the [four-pass measurements (CSV)](../bench/results/desktop/results.csv), group by `codec` and `run`. Sum `enc_wall_s` across the four clips, multiply by 1,000 and divide by 144. Take the median of those four averages for each codec. Repeat separately for `dec_wall_s`. The README uses decimal MB (1,000,000 bytes).
+
+These are **command-line wall times**, including process startup, file I/O and any pixel format conversion. Each clip starts a new encoder and decoder process. Short clips make startup costs significant; these numbers do not measure in-process codec latency.
+
+[Reproduce the four-pass comparison](#reproduce-the-comparison)
 
 ### Encoded size by scene
 
@@ -67,21 +146,21 @@ Three distinctions matter when applying these results:
 | `x265-veryfast` | `libx265`, planar GBR, lossless, `veryfast`, `zerolatency`, one frame thread, no B-frames or lookahead |
 | `aom-6-screen` | `libaom-av1`, planar GBR, lossless realtime mode, speed 6, screen tuning, zero lag, no alternate reference frames |
 
-We reran [Core](../bench/lossless.py) on all ten scenes with one and four workers. The streams matched byte for byte, and every decoded RGB length and SHA-256 matched the input. The external columns use the [archived external encoder rows](../bench/results/lossless/results.csv) with matching input hashes. The archive's Core rows and timings describe the build identified in its environment file, not the current run. See [timing methodology](../bench/README.md#read-a-run) to measure the current build.
+We reran [Core](../bench/lossless.py) on all ten scenes with one and four workers. The streams matched byte for byte, and every decoded RGB length and SHA-256 matched the input. The external columns use archived encoder results with matching input hashes. That archive used an earlier Core build. The [four-pass desktop comparison](#desktop-cli-timings) uses the new runs for all four codecs.
 
 ## Hybrid versus video-only
 
-This experiment uses **lossy NVENC video**, not the lossless software encoders above. The same [Hybrid replay tool](../hybrid/verify.py) encoded an 84-sample, 1920×1080 sequence at a nominal 60 fps and an 8,000 kbps video target. It contains 48 editor updates, 12 static repeats and two 12-frame motion segments.
+Both policies use the **same NVENC hardware encoder** for video. Video-only sends all 72 changing samples to NVENC. Hybrid sends 48 editor updates to RIV Core on the CPU and only the two 12-frame motion segments to NVENC. The [Hybrid replay tool](../hybrid/verify.py) encoded the same 84-sample, 1920×1080 sequence at a nominal 60 fps and an 8,000 kbps video target.
 
 The automatic policy had a 200 ms burst allowance for lossless refreshes. The video-only control set that allowance to zero. **Both policies kept HOLD enabled.** The figures count complete Hybrid media records, including their envelopes, but exclude the recording header, sample lengths, network headers, parity and retries.
 
-| NVENC codec | Video-only bytes | Automatic Hybrid bytes | Fewer bytes with switching |
+| Video codec | Video-only bytes (NVENC) | Hybrid bytes (CPU + NVENC) | Fewer bytes with switching |
 | --- | ---: | ---: | ---: |
 | AV1 | 1,540,970 | 476,632 | 69.07% |
 | HEVC | 939,478 | 446,405 | 52.48% |
 | H.264 | 1,200,942 | 467,551 | 61.07% |
 
-In all three automatic runs, the receiver reconstructed every editor update exactly. The two records that returned to the desktop were **274 and 358 bytes**. The video-only runs encoded all 72 changing samples as video. These are different quality policies, not equal-quality rate–distortion comparisons.
+In all three automatic runs, the receiver reconstructed every editor update exactly. The two records that returned to the desktop were **274 and 358 bytes**. These are different quality policies, not equal-quality rate–distortion comparisons.
 
 At 200 ms the initial [column seed](core.md#column-seed) used 51,984 bytes. At 50 ms the encoder compressed the seed more aggressively: 28,448 bytes fit the 50,000-byte allowance and the AV1 replay used 453,096 bytes in total. At 10 ms the seed did not fit and the replay matched the video-only stream. Forcing lossless updates throughout used 40,903,087 bytes.
 
@@ -89,11 +168,19 @@ This was one replay per configuration on an NVIDIA GeForce RTX 4080 Laptop GPU, 
 
 ## Reproduce the comparison
 
-From the repository root, follow the [dependency setup](../bench/README.md#compare-lossless-codecs). Use fresh output directories. For a single pass through all ten lossless scenes:
+From the repository root, follow the [dependency setup](../bench/README.md#compare-lossless-codecs). Use fresh output directories. For the first pass of the four-clip README comparison:
 
 ```sh
 cargo build --locked --release -p riv-core
 python -m pip install -r bench/requirements.txt
+python bench/lossless.py runs/pass-1 --width 1280 --height 720 --fps 60 --frames 36 --seed 1749 --threads 4 --scenes edit scroll drag plot --codecs riv-par x264-veryfast x265-veryfast aom-6-screen
+```
+
+Repeat for `runs/pass-2`, `runs/pass-3` and `runs/pass-4`, moving the first codec to the end of the list each time. Collect the results with `python bench/report.py runs/pass-1 runs/pass-2 runs/pass-3 runs/pass-4 --archive runs/desktop-summary`, then [aggregate the wall times](#desktop-cli-timings).
+
+For a single pass through all ten lossless scenes, including the serial Core check:
+
+```sh
 python bench/lossless.py runs/all-scenes --width 1280 --height 720 --fps 60 --frames 36 --seed 1749 --threads 4 --scenes edit scroll drag plot pan mixed shader noise testsrc2 mandelbrot --codecs riv riv-par x264-veryfast x265-veryfast aom-6-screen
 python bench/report.py runs/all-scenes
 ```
