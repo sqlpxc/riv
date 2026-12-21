@@ -1,0 +1,30 @@
+# Rust and Python build artifacts
+target/
+*.rs.bk
+*.profraw
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+
+# Local configuration and editor state
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.vs/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Recordings, encoded streams and benchmark traces
+runs/
+*.rgb
+*.riv
+*.avi
+*.h264
+*.hevc
+*.obu
+*.log
