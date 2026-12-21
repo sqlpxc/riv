@@ -88,6 +88,12 @@ impl Features {
     pub(crate) fn screen_like(self) -> bool {
         self.flat >= 550 && (self.changed <= 150 || self.novel <= 50)
     }
+
+    pub(crate) fn seed_candidate(self, size: Size) -> bool {
+        // Tiny or nearly solid desktops are cheap as ordinary strips.
+        // More link credit is not a reason to skip a useful dictionary.
+        size.bytes() >= 128 * 1024 && self.flat < 998
+    }
 }
 
 /// Negative evidence about the most recent rejected trial. This is a CPU/GPU

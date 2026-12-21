@@ -21,6 +21,43 @@ fn controller() -> RateController {
 }
 
 #[test]
+fn paced_startup_bridges_a_long_rtt_but_cannot_grow_indefinitely() {
+    let mut c = controller();
+    let initial = c.window_bytes();
+    for tick in 1..=14 {
+        assert!(c.admit());
+        c.on_sent(tick, 16_666, u64::from(tick - 1) * 16_667)
+            .unwrap();
+    }
+    assert_eq!(c.window_bytes(), 14 * 16_666);
+    assert!(!c.admit());
+    assert!(!c.on_ack(feedback(15, 0), 225_000).unwrap());
+    assert!(!c.admit());
+    c.on_ack(feedback(14, 1), 13 * 16_667 + 20_000).unwrap();
+    assert_eq!(c.window_bytes(), 3 * 16_666);
+    c.path_changed(true);
+    assert_eq!(c.window_bytes(), initial);
+    c.on_sent(15, 100, 250_000).unwrap();
+    c.on_sent(16, 100, 450_000).unwrap();
+    assert!(c.window_bytes() > initial);
+    c.path_changed(false);
+    assert_eq!(c.window_bytes(), initial);
+    c.on_ack(feedback(16, 2), 600_000).unwrap();
+    assert_eq!(c.window_bytes(), initial);
+
+    // A larger desktop key must not use up the headroom needed to
+    // discover that the first ACK is still more than 100 ms away.
+    c.on_sent(17, 28_448, 700_000).unwrap();
+    assert_eq!(c.window_bytes(), initial);
+    for tick in 18..=29 {
+        assert!(c.admit());
+        c.on_sent(tick, 16_666, 700_000 + u64::from(tick - 17) * 16_667)
+            .unwrap();
+    }
+    assert!(!c.admit());
+}
+
+#[test]
 fn feedback_is_bounded_and_bound_to_configuration() {
     let s = session(7);
     let ack = Feedback {

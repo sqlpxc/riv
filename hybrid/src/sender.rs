@@ -450,7 +450,11 @@ impl Sender {
                 } else {
                     0
                 };
-                attempt = refine || (self.quiet >= 4 && !self.idle_trial);
+                // Two successive UI updates are stronger evidence than a
+                // paused movie. Preserve the reversal guard for a short
+                // excursion over the frozen desktop.
+                let settled = !same && features.frozen_match < 980 && self.quiet >= 2;
+                attempt = refine || ((settled || self.quiet >= 4) && !self.idle_trial);
                 // A cut back to a known desktop can cost a large video frame
                 // for only a few changed glyphs. Still verify the actual delta.
                 reason = if self.screen.is_some()
@@ -480,15 +484,12 @@ impl Sender {
         }
 
         if attempt && (!same || self.force || in_video || active.is_some()) {
-            let size = self.session.size();
-            let independent = self.screen.is_none()
-                || (!same && reason == Reason::Resume && features.frozen_match < 600);
-            let compact = independent
-                && self.video.is_some()
-                && size.bytes() >= 128 * 1024
-                && budget.refresh < size.bytes() / 18
-                && features.flat < 998;
-            let delta = self.screen.is_some() && !compact;
+            // Try the frozen predictor first. A different desktop, or an
+            // idle reveal, can outgrow a delta even when a new anchor fits.
+            let restart = budget.refresh > budget.delta
+                && ((reason == Reason::Resume && (same || features.frozen_match < 600))
+                    || (reason == Reason::Reveal && same));
+            let delta = self.screen.is_some() && !restart;
             let limit = if delta { budget.delta } else { budget.refresh };
             if self.video.is_some() && limit < OVERHEAD + 10 {
                 // Even the smallest empty screen delta cannot fit. No pixel read.
@@ -500,12 +501,9 @@ impl Sender {
             {
                 reason = Reason::Deferred;
             } else {
-                let room = if self.video.is_none() {
-                    usize::MAX
-                } else {
-                    limit - OVERHEAD
-                };
-                if let Some((base, packet)) = self.trial(tick, source, room, compact)? {
+                if let Some((base, packet, reason)) =
+                    self.trial(tick, source, budget, restart, reason, features)?
+                {
                     self.next_probe = 0;
                     self.quiet = 0;
                     self.retry = policy::Retry::default();
@@ -514,7 +512,7 @@ impl Sender {
                         tick,
                         base,
                         mode: Mode::Screen,
-                        reason: if compact { Reason::ColumnSeed } else { reason },
+                        reason,
                         features,
                         packet: Some(packet),
                     });
@@ -634,7 +632,7 @@ impl Sender {
                 workers: SCREEN_WORKERS,
                 ..Default::default()
             };
-            if base == 0 && size.bytes() >= 128 * 1024 && room < size.bytes() / 18 {
+            if base == 0 && features.seed_candidate(size) {
                 if let Some(bytes) = columns::encode(size, &self.substrate, room)? {
                     seed = true;
                     screen = bytes;
@@ -731,45 +729,58 @@ impl Sender {
         &mut self,
         tick: u32,
         source: &mut impl Surface,
-        room: usize,
-        compact: bool,
-    ) -> Result<Option<(u32, Vec<u8>)>> {
+        budget: Budget,
+        restart: bool,
+        reason: Reason,
+        features: Features,
+    ) -> Result<Option<(u32, Vec<u8>, Reason)>> {
         let size = self.session.size();
+        let room = |limit: usize| {
+            if self.video.is_none() {
+                usize::MAX
+            } else {
+                limit.saturating_sub(OVERHEAD)
+            }
+        };
+        let damage = source.screen_damage();
+        let rgb = source.rgb()?;
+        if let Some((id, enc)) = &mut self.screen {
+            let damage = damage.filter(|(base, _)| base == id).map(|(_, d)| d);
+            let base = *id;
+            if let Some(packet) = self.session.screen_packet(tick, base, |out| {
+                enc.try_encode_into(rgb, damage, room(budget.delta), out)
+            })? {
+                *id = tick;
+                return Ok(Some((base, packet, reason)));
+            }
+            if !restart {
+                return Ok(None);
+            }
+        }
+
+        // A seed may run out of dictionary entries or exceed the byte cap.
+        // Give ordinary strips the same opportunity before switching to
+        // video. Neither trial may replace a published predictor on failure.
+        let room = room(budget.refresh);
         let options = riv_core::Options {
             workers: SCREEN_WORKERS,
             ..Default::default()
         };
-        let damage = source.screen_damage();
-        let rgb = source.rgb()?;
-        if compact {
-            let Some(data) = columns::encode(size, rgb, room)? else {
-                return Ok(None);
-            };
-            let packet = self.session.wrap_seed(tick, &data)?;
-            self.screen = Some((tick, riv_core::Encoder::from_seed(size, options, rgb)?));
-            return Ok(Some((0, packet)));
+        if self.video.is_some() && features.seed_candidate(size) {
+            if let Some(data) = columns::encode(size, rgb, room)? {
+                let packet = self.session.wrap_seed(tick, &data)?;
+                self.screen = Some((tick, riv_core::Encoder::from_seed(size, options, rgb)?));
+                return Ok(Some((0, packet, Reason::ColumnSeed)));
+            }
         }
-        // A new encoder is private until admission. An existing encoder
-        // commits only after all strips, lengths and checksums fit.
-        let mut fresh = None;
-        let (base, enc) = match &mut self.screen {
-            Some((base, enc)) => (*base, enc),
-            None => (0, fresh.insert(riv_core::Encoder::new(size, options))),
-        };
-        let damage = damage
-            .filter(|(id, _)| base != 0 && *id == base)
-            .map(|(_, d)| d);
-        let Some(packet) = self.session.screen_packet(tick, base, |out| {
-            enc.try_encode_into(rgb, damage, room, out)
-        })?
+        let mut enc = riv_core::Encoder::new(size, options);
+        let Some(packet) = self
+            .session
+            .screen_packet(tick, 0, |out| enc.try_encode_into(rgb, None, room, out))?
         else {
             return Ok(None);
         };
-        if let Some(enc) = fresh {
-            self.screen = Some((tick, enc));
-        } else if let Some((id, _)) = &mut self.screen {
-            *id = tick;
-        }
-        Ok(Some((base, packet)))
+        self.screen = Some((tick, enc));
+        Ok(Some((0, packet, reason)))
     }
 }

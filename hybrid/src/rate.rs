@@ -249,7 +249,27 @@ impl RateController {
     }
 
     pub fn window_bytes(&self) -> usize {
-        let base = self.min_rtt.0.front().map_or(80_000, |p| p.1 as u64);
+        let base = self.min_rtt.0.front().map_or_else(
+            || {
+                // A paced sender on a long path may fill its initial window
+                // before the first receipt. Grow only with actual sends on
+                // this path, never with polling time or HOLD ticks.
+                let startup = self
+                    .pending
+                    .iter()
+                    .find(|s| s.tick > self.old_path)
+                    .zip(self.pending.back())
+                    .map_or(0, |(first, last)| {
+                        let span = last.time - first.time;
+                        // One key can cost several ordinary slots. Lend at
+                        // most one more paced span, never credit on a lone key.
+                        let key = first.bytes as u64 * 8000 / u64::from(self.rate);
+                        span.saturating_add(key.min(span))
+                    });
+                startup.clamp(80_000, 200_000)
+            },
+            |p| p.1 as u64,
+        );
         // Ordered receipts may bunch up for a repair RTT. Do not grant
         // this temporary headroom while draining a congested path.
         let slack = if self.clock < self.merge_until && self.clock >= self.cut_until {

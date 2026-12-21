@@ -239,6 +239,15 @@ fn automatic_seed_loss_repair_and_exact_delta() {
     let key = first.packet.unwrap();
     assert!(key.len() <= budget.refresh);
     assert!(session.inspect(&key).unwrap().column_seed);
+    // Cross both of the former budget cutoffs: the same desktop should
+    // not get a larger seed or switch to ordinary strips just for more room.
+    for refresh in [4_000, 50_000] {
+        let mut other = Sender::new(session);
+        let d = other
+            .submit(&src, Budget { refresh, ..budget }, &mut hw)
+            .unwrap();
+        assert_eq!(d.packet.unwrap(), key);
+    }
     let mut missing = Receiver::new(session);
     rx.apply(&key, &mut hw).unwrap();
     assert_eq!(rx.display().unwrap(), src);
@@ -269,6 +278,90 @@ fn automatic_seed_loss_repair_and_exact_delta() {
     missing.apply(&restart, &mut hw).unwrap();
     assert_eq!(missing.display().unwrap(), src);
     assert!(hw.keys.is_empty());
+}
+
+#[test]
+fn full_column_dictionary_falls_back_to_strips_before_video() -> Result<()> {
+    let size = Size::new(512, 1536)?;
+    let s = Session::new(1, size, 60, Some(Video::H264))?;
+    let mut rgb = vec![0; size.bytes()];
+    // More than 8192 unique columns, but easy to code horizontally.
+    for y in (0..512).step_by(24) {
+        for x in 0..512 {
+            let p = 3 * (y * 512 + x);
+            rgb[p..p + 3].copy_from_slice(&[x as u8, (x >> 8) as u8, (y / 24 + 1) as u8]);
+        }
+    }
+    assert!(riv_core::column_seed::encode(size, &rgb, usize::MAX)?.is_none());
+    let budget = Budget::from_link(4000, 60, 200, 0);
+    let mut tx = Sender::new(s);
+    let mut rx = Receiver::new(s);
+    let mut hw = Mock::default();
+    let first = tx.submit(&rgb, budget, &mut hw)?;
+    assert_eq!(
+        first.mode,
+        Mode::Screen,
+        "{:?} {:?}",
+        first.reason,
+        first.features
+    );
+    let p = first.packet.unwrap();
+    assert!(p.len() <= budget.refresh && !s.inspect(&p)?.column_seed);
+    rx.apply(&p, &mut hw)?;
+    assert!(rx.display().unwrap() == rgb);
+    assert!(hw.keys.is_empty());
+    Ok(())
+}
+
+#[test]
+fn idle_video_can_replace_a_stale_anchor_without_overspending_delta() -> Result<()> {
+    let (mut tx, mut rx, mut hw) = pair();
+    let original = flat(1);
+    let desktop = flat(7);
+    for img in [&original, &moving(1), &desktop] {
+        let packet = tx.submit(img, ROOM, &mut hw)?.packet.unwrap();
+        rx.apply(&packet, &mut hw)?;
+    }
+    assert_eq!(hw.keys, [true, false]);
+    assert!(tx.request_refinement());
+    let tight = Budget {
+        delta: 16,
+        refresh: 24,
+    };
+    assert!(tx.submit(&desktop, tight, &mut hw)?.packet.is_none());
+    assert_eq!(tx.screen_reference().unwrap(), (1, original.as_slice()));
+    assert!(tx.request_refinement());
+    let restored = tx.submit(&desktop, Budget { delta: 16, ..ROOM }, &mut hw)?;
+    assert_eq!((restored.mode, restored.base), (Mode::Screen, 0));
+    let p = restored.into_framed().unwrap();
+    assert!(!p.key);
+    rx.apply(&p.data, &mut hw)?;
+    assert_eq!(rx.display().unwrap(), desktop);
+    assert!(tx.submit(&desktop, ROOM, &mut hw)?.packet.is_none());
+    assert_eq!(hw.keys, [true, false]);
+    Ok(())
+}
+
+#[test]
+fn stable_edits_recover_early_after_a_video_start() -> Result<()> {
+    let (mut tx, mut rx, mut hw) = pair();
+    let mut desktop = flat(5);
+    for (i, img) in [moving(1), desktop.clone()].iter().enumerate() {
+        let d = tx.submit(img, ROOM, &mut hw)?;
+        assert_eq!(d.mode, Mode::Video(Video::Av1));
+        assert_eq!(d.tick, i as u32 + 1);
+        rx.apply(&d.packet.unwrap(), &mut hw)?;
+    }
+    for i in 0..2 {
+        desktop[i] = 23;
+        let d = tx.submit(&desktop, ROOM, &mut hw)?;
+        if i == 1 {
+            assert_eq!(d.reason, Reason::Resume);
+        }
+        rx.apply(&d.packet.unwrap(), &mut hw)?;
+    }
+    assert_eq!(rx.display().unwrap(), desktop);
+    Ok(())
 }
 
 #[test]
