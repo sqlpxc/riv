@@ -31,7 +31,8 @@ See the [CI workflow](.github/workflows/ci.yml) for the complete sequence.
 
 ## Submit a change
 
-- Write pull request titles, descriptions and commit messages in English. Use `type(scope): subject` for **both** the PR title and every commit subject, for example `fix(hybrid): reject a stale reference` or `feat(gpu,web): support a new video backend`. A scope is required. Use short lowercase scopes and a concise imperative subject. Use `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`, `style` or `revert`.
+- Use `type(scope): subject` for **both** the PR title and every commit subject, for example `fix(hybrid): reject a stale reference` or `feat(gpu,web): support 1920×1080 video`. A scope is required. Use short lowercase scopes and a concise imperative subject. Use `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`, `style` or `revert`.
+- English is preferred for pull requests and commits, but CI accepts Unicode subjects in any language, including symbols and emoji. Use one space after the colon and no trailing whitespace.
 - Keep each pull request focused. Describe the behavior change, checks run and any limitations. Include a regression test for a bug fix.
 - Maintain one wire format during development. Change both endpoints, the [Core bitstream](docs/core.md) or [Hybrid wire format](docs/README.md), byte-level test vectors and [framing checks](bench/framing.py) together. Do not add legacy parsing paths or speculative fields. Keep hardware capability checks and test that rejected input cannot replace the displayed frame.
 - For performance changes, compare identical inputs, dimensions, frame counts, settings and worker counts. Verify the reconstructed pixels first. Report bytes and time separately, and distinguish process wall time from codec compute time. Follow the [benchmark guide](bench/README.md).

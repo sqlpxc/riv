@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require type(scope) and an English subject
+      - name: Require a scoped title and a nonempty subject
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
@@ -37,10 +37,13 @@ jobs:
 
           pattern = re.compile(
               r"(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)"
-              r"\([a-z0-9][a-z0-9-]*(?:,[a-z0-9][a-z0-9-]*)*\): [A-Za-z0-9][ -~]*"
+              r"\([a-z0-9][a-z0-9-]*(?:,[a-z0-9][a-z0-9-]*)*\): "
+              # Allow Unicode subjects, excluding control characters and line separators.
+              r"(?P<subject>[^\x00-\x1f\x7f-\x9f\u2028\u2029]+)"
           )
           titles = [("PR title", pr["title"])]
           titles.extend((c["sha"][:12], c["commit"]["message"].split("\n", 1)[0]) for c in commits)
           for label, title in titles:
-              if not pattern.fullmatch(title) or title != title.rstrip():
-                  raise SystemExit(f"{label}: use an English title like 'fix(hybrid): reject a stale reference'")
+              match = pattern.fullmatch(title)
+              if not match or match["subject"] != match["subject"].strip():
+                  raise SystemExit(f"{label}: expected 'type(scope): subject', e.g. 'fix(hybrid): reject a stale reference'")
