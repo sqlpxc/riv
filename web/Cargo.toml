@@ -1,0 +1,13 @@
+[package]
+name = "riv-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "RIV Hybrid canvas decoder for browser workers"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+riv-hybrid.workspace = true

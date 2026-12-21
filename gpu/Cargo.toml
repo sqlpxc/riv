@@ -1,0 +1,22 @@
+[package]
+name = "riv-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "RIV GPU: D3D11 and NVIDIA NVENC backend for RIV Hybrid"
+
+# The region planner is also tested on platforms without D3D11.
+[dev-dependencies]
+riv-hybrid.workspace = true
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+anyhow = "1"
+libloading = "0.8"
+riv-hybrid.workspace = true
+rusty_nvenc = "=0.6.1"
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi_Common",
+] }

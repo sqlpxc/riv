@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            os: ubuntu-24.04
+          - platform: windows-x64
+            os: windows-latest
+          - platform: web
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag against the workspace version
+        run: |
+          rustup toolchain install stable --profile minimal
+          version=$(cargo +stable metadata --locked --format-version 1 --no-deps | jq -er '[.packages[].version] | unique | select(length == 1) | first')
+          test "v$version" = "$GITHUB_REF_NAME"
+          echo "NAME=riv_${version}_${PLATFORM}" >> "$GITHUB_ENV"
+      - name: Build and smoke-test the command line tools
+        if: matrix.platform != 'web'
+        run: |
+          cargo +stable build --locked --release -p riv-core -p riv-hybrid --bins
+          mkdir -p "pkg/$NAME" dist
+          ext=""
+          if [[ "$RUNNER_OS" == Windows ]]; then ext=".exe"; fi
+          for tool in riv-core riv-hybrid; do
+            "target/release/$tool$ext" --help
+            cp "target/release/$tool$ext" "pkg/$NAME/"
+          done
+          cp LICENSE README.md README.zh-CN.md "pkg/$NAME/"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            (cd pkg && 7z a -tzip "../dist/$NAME.zip" "$NAME")
+          else
+            tar -C pkg -czf "dist/$NAME.tar.gz" "$NAME"
+          fi
+      - name: Build the browser decoder
+        if: matrix.platform == 'web'
+        run: |
+          rustup target add --toolchain stable wasm32-unknown-unknown
+          cargo +stable build --locked --release --target wasm32-unknown-unknown -p riv-web
+          mkdir -p "pkg/$NAME" dist
+          cp target/wasm32-unknown-unknown/release/riv_web.wasm web/README.md LICENSE "pkg/$NAME/"
+          (cd pkg && zip -r "../dist/$NAME.zip" "$NAME")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the verified tag and downloads
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          name="riv_${tag#v}"
+          sha256sum "${name}_linux-x64.tar.gz" "${name}_windows-x64.zip" "${name}_web.zip" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          notes="RIV is an experimental interactive video protocol. Use the same version on both ends.
+
+          - **Windows x64 and Linux x64:** \`riv-core\` and \`riv-hybrid\` for offline encoding and replay. Lossless mode needs no GPU. Video mode in the CLI requires Python, PyAV and NVENC.
+          - **Web:** \`riv_web.wasm\` and the [browser integration guide](https://github.com/$GH_REPO/blob/$tag/web/README.md).
+          - **Rust:** \`riv-hybrid = { git = \"https://github.com/$GH_REPO\", tag = \"$tag\" }\`. Add \`riv-gpu\` at the same tag for D3D11/NVENC on Windows x64.
+
+          [Quick start](https://github.com/$GH_REPO/tree/$tag#quick-start) · [Wire format](https://github.com/$GH_REPO/blob/$tag/docs/README.md) · [Checksums](https://github.com/$GH_REPO/releases/download/$tag/SHA256SUMS.txt)"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --draft --title "RIV $tag" --notes "$notes"
+          fi
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          gh release upload "$tag" ./*.zip ./*.tar.gz SHA256SUMS.txt --clobber
+          gh release edit "$tag" --draft=false

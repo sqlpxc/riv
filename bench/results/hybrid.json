@@ -1,0 +1,214 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "gpu": "NVIDIA GeForce RTX 4080 Laptop GPU, 621.01",
+  "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "python": "3.12.9",
+  "av": "16.1.0",
+  "ffmpeg": "8.0.1",
+  "numpy": "2.5.4",
+  "pillow": "12.3.0",
+  "width": 1920,
+  "height": 1080,
+  "fps": 60,
+  "kbps": 8000,
+  "binary_sha": "5853cd56fcf7646870092475fae4dc5ced68e56d9aac490f1741307c652535ae",
+  "source_sha": "fa065d628f1dd77145b6b75b1445b24c73696caa805acbb0a08e12a4d572c010",
+  "sources": {
+    "hybrid/src/datagram.rs": "62a74a1bdc7bf70f79bb2811c37eca11f7cdf959507458e2ce1aff01e1149e13",
+    "hybrid/src/lib.rs": "a8fe330fc78fd14782f8e0fdb60fa3d35747a88f390950a6cb61d228dfd17565",
+    "hybrid/src/main.rs": "6d6edffba3ff3de0cc4df696055bb3f19ce0fe159310ab18c4aad20f394c69ad",
+    "hybrid/src/policy.rs": "019f435b058bb595173934e5caa82181f9bf7fa81bae4584cde687d43dc01f77",
+    "hybrid/src/rate.rs": "b7cad306fd8889464135ff5bd1bc99c9d1be6d2655d185fda225fda5463c49ff",
+    "hybrid/src/receiver.rs": "3efa9c11eaa54d0e061fd5bb3f70fd1ca4a403f60623b6bd277fcec03e4d3def",
+    "hybrid/src/recording.rs": "c6b7d7e00cff7aaee45fa739fac9a01a919d09c960863a14c6d324763a14486e",
+    "hybrid/src/sender.rs": "1a07c2f7ce5b75803996903ab8c4b9e78c1fc5af2f3ed8ac37e1937c58e421c7",
+    "hybrid/src/wire.rs": "70c326296660a4787eb5b7543a9bed4a753458eb79a1a052ed1c2e3996dc5da2",
+    "core/src/ans.rs": "76b6aec12a3496acc6be5b830d6ddf3092c222a9ceb5212bb1a7cef40a016279",
+    "core/src/atlas.rs": "6cf570d03bc5cf0c4baa33e70c8af877a0476fe26a6aebdb7181d5d0a7f6b2a8",
+    "core/src/column_seed.rs": "8b05bf786a73c299309f105c751c86d7d7c85ea604eaf4159cfbf4e952d5a74d",
+    "core/src/decoder.rs": "81ebb5d44d56f0a02c4bdefcf58dcf6f81446bed3d0ada4e4d3199fb58da6625",
+    "core/src/encoder.rs": "e90283c94d782ebbbc589260d2bf14c99cafc12786095de43a5d361ef0597f4b",
+    "core/src/gradient.rs": "e7e15e84d852619ea1ea039897dec0dc3822571525458337537bc7b0142fb993",
+    "core/src/lib.rs": "b2a6f38a192195ae5603dede3aa1b00bb69def7b3604622d64cc5dd56cefdbb3",
+    "core/src/main.rs": "65a4385af91bae180dd4f56089dd8f479eb21df0d1f8ccab01d9c664d9c1a0fa",
+    "core/src/motion.rs": "2e887e1b46297fdc0dbb8630648c82c367bf54260fa92daec5bffed86284d394",
+    "core/src/palette.rs": "353f470fa6b062b918b2aa85fa877351b00b22e9f93c8313de50a9b7862a62bd",
+    "core/src/region.rs": "095b5d0d42af95d1129f1fb5c10bc0a79bce6961034217f0cbe2b370d37f9408",
+    "core/src/strip.rs": "e868cb5375a108c5a15d95ebfe8bd267487b7b9abc2c53159bfcccc96d5e2bab",
+    "core/src/warp.rs": "7d91d9402693a84ebd7a9b5e316cc601decadaae5d30b6cf44be07d2155c6abb",
+    "core/src/wire.rs": "2717ac2a5b5340f70948358767df88a1dc76a522ab2e1e03d812536290789cce",
+    "core/src/workers.rs": "aaf5dc4afe12bb7ceafea1be4de8fa40baee117f2b6c38c16969c0c3cc62fcce",
+    "core/Cargo.toml": "9b71ab3020b7331188675bb37ff39f2493507c17546b8a1dec99ef703398b47e",
+    "Cargo.lock": "d9f97c77d15f39483f61354ee30fb2fd5335b26021e3bcbd12ede71914eabed0",
+    "Cargo.toml": "1d9a64d68e188e188c65bf7a90507bba7fdfa708c16251bb8faccff1a6c7b9d0",
+    "hybrid/Cargo.toml": "6fde68b36c82f25ffb2a9ec008e34e8450df7b912701fda9df4cffa0aeff8734",
+    "hybrid/video.py": "c6ded80cfde19304b509b6bfa195b7751d968e670472322fd2e9cf86824c68f0",
+    "hybrid/verify.py": "9d90458a7be20c6807766fc02000f7aac9092ff93d962a82227c456340ee2715",
+    "bench/framing.py": "d3bec3754adf3e9dd06e1088e2804d6e93a30431649f067ab5b9acdca8542f77",
+    "bench/scenes.py": "0fc64790bce06817bb232c7b6c7e5bf292156bc02b47e52d09d02d93b6d822a9"
+  },
+  "cases": {
+    "auto-av1": {
+      "video": "av1",
+      "burst_ms": 200,
+      "records_bytes": 476632,
+      "file_bytes": 476991,
+      "stream_sha": "5c3e7ac4ab8ca6c715118007d3f42b591d5e37b6ebb917fca3be050af6df8495",
+      "frames": {
+        "screen": 48,
+        "hold": 12,
+        "av1": 24
+      },
+      "video_entries": [
+        28060,
+        28622
+      ],
+      "returns": [
+        274,
+        358
+      ],
+      "rgb_sse": 1203182737
+    },
+    "auto-hevc": {
+      "video": "hevc",
+      "burst_ms": 200,
+      "records_bytes": 446405,
+      "file_bytes": 446764,
+      "stream_sha": "1e4ee827918e0a04647eee0b28a9f548f4895a3c25c180be6c75f87743bce923",
+      "frames": {
+        "screen": 48,
+        "hold": 12,
+        "hevc": 24
+      },
+      "video_entries": [
+        29060,
+        26371
+      ],
+      "returns": [
+        274,
+        358
+      ],
+      "rgb_sse": 2177289715
+    },
+    "auto-h264": {
+      "video": "h264",
+      "burst_ms": 200,
+      "records_bytes": 467551,
+      "file_bytes": 467910,
+      "stream_sha": "89ebbb1a01118f7798aee40f8c6d37dbf69b5023456a5e6a4dff389620044978",
+      "frames": {
+        "screen": 48,
+        "hold": 12,
+        "h264": 24
+      },
+      "video_entries": [
+        34030,
+        29177
+      ],
+      "returns": [
+        274,
+        358
+      ],
+      "rgb_sse": 3462950201
+    },
+    "auto-av1-50ms": {
+      "video": "av1",
+      "burst_ms": 50,
+      "records_bytes": 453096,
+      "file_bytes": 453455,
+      "stream_sha": "0322cb6ce08a9ae3670b70f396eeb5454264b3c32e60b9b84750da475079f889",
+      "frames": {
+        "screen": 48,
+        "hold": 12,
+        "av1": 24
+      },
+      "video_entries": [
+        28060,
+        28622
+      ],
+      "returns": [
+        274,
+        358
+      ],
+      "rgb_sse": 1203182737
+    },
+    "tight-av1": {
+      "video": "av1",
+      "burst_ms": 10,
+      "records_bytes": 1540970,
+      "file_bytes": 1541329,
+      "stream_sha": "55057407654078668e9a7c07e68ecafcb5cb1be819c2aa55af50aaaa7f63e0db",
+      "frames": {
+        "av1": 72,
+        "hold": 12
+      },
+      "video_entries": [
+        120996
+      ],
+      "returns": [],
+      "rgb_sse": 77961335016
+    },
+    "av1-only": {
+      "video": "av1",
+      "burst_ms": 0,
+      "records_bytes": 1540970,
+      "file_bytes": 1541329,
+      "stream_sha": "55057407654078668e9a7c07e68ecafcb5cb1be819c2aa55af50aaaa7f63e0db",
+      "frames": {
+        "av1": 72,
+        "hold": 12
+      },
+      "video_entries": [
+        120996
+      ],
+      "returns": [],
+      "rgb_sse": 77961335016
+    },
+    "hevc-only": {
+      "video": "hevc",
+      "burst_ms": 0,
+      "records_bytes": 939478,
+      "file_bytes": 939837,
+      "stream_sha": "ee641ecaf389e5302d5f969d59037a47661260f95e0585aa52bf2d5042a8d712",
+      "frames": {
+        "hevc": 72,
+        "hold": 12
+      },
+      "video_entries": [
+        57888
+      ],
+      "returns": [],
+      "rgb_sse": 152441830619
+    },
+    "h264-only": {
+      "video": "h264",
+      "burst_ms": 0,
+      "records_bytes": 1200942,
+      "file_bytes": 1201301,
+      "stream_sha": "97b76208ec1a578f163c200840110a2b4e9c1df1ad8f8a3e1f452f6b62851d37",
+      "frames": {
+        "h264": 72,
+        "hold": 12
+      },
+      "video_entries": [
+        52351
+      ],
+      "returns": [],
+      "rgb_sse": 187396080651
+    },
+    "screen-only": {
+      "video": "none",
+      "burst_ms": 200,
+      "records_bytes": 40903087,
+      "file_bytes": 40903446,
+      "stream_sha": "244e14a46d79eaf5b61109acf0dc40cf7934669b6ffda753d8e4f5f9249cd5f8",
+      "frames": {
+        "screen": 72,
+        "hold": 12
+      },
+      "video_entries": [],
+      "returns": [],
+      "rgb_sse": 0
+    }
+  }
+}

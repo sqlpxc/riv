@@ -1,0 +1,18 @@
+[workspace]
+members = ["core", "hybrid", "gpu", "web"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+crc32fast = "1.5"
+riv-core = { path = "core" }
+riv-hybrid = { path = "hybrid" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

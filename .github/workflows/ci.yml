@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo +stable test --locked --workspace
+      - run: cargo +stable test --locked -p riv-hybrid --test packet_loop -- --ignored
+      - run: cargo +stable doc --locked --workspace --no-deps
+      - run: cargo +stable run --locked -p riv-hybrid --example roundtrip
+      - name: Build the optional browser decoder
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add --toolchain stable wasm32-unknown-unknown
+          cargo +stable build --locked --release --target wasm32-unknown-unknown -p riv-web
+
+  smoke:
+    name: Lossless CLI round trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: "python -m pip install --only-binary=:all: -r bench/requirements.txt ruff==0.17.8"
+      - run: ruff format --check bench hybrid gpu
+      - run: ruff check bench hybrid gpu
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --locked --release --workspace --bins --examples
+      - name: Check RIV Core serial and parallel streams and strip recovery
+        run: |
+          target/release/riv-core --help
+          python bench/lossless.py runs/smoke --width 640 --height 360 --frames 32 --scenes edit scroll --codecs riv riv-par --keep-source
+          python bench/report.py runs/smoke
+          python bench/erasure.py runs/smoke runs/smoke/erasure.csv
+      - name: Replay with RIV Hybrid and compare every RGB byte
+        run: |
+          target/release/riv-hybrid --help
+          target/release/riv-hybrid encode 640 360 60 8000 200 none runs/smoke/scroll/source.rgb runs/smoke/scroll.hybrid.riv
+          target/release/riv-hybrid decode runs/smoke/scroll.hybrid.riv runs/smoke/decoded.rgb
+          cmp runs/smoke/scroll/source.rgb runs/smoke/decoded.rgb
+          target/release/examples/repair runs/smoke/scroll.hybrid.riv 10000 3 2 > /dev/null
