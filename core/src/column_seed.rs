@@ -16,7 +16,7 @@ fn bound(size: Size) -> usize {
     (groups * (1 + 2 * size.width()) + 4 + BOOK * 3 * HEIGHT).min(size.bytes())
 }
 
-fn layout(rgb: &[u8], w: usize, tight: bool) -> Vec<u8> {
+fn layout(rgb: &[u8], w: usize) -> Vec<u8> {
     let mut lengths = Vec::new();
     let mut quiet_bands = Vec::new();
     let mut prev = None;
@@ -33,37 +33,32 @@ fn layout(rgb: &[u8], w: usize, tight: bool) -> Vec<u8> {
         let quiet = edges <= w / 80;
         if prev != Some(quiet) || lengths.last() == Some(&(HEIGHT as u8)) {
             lengths.push(0);
-            if tight {
-                quiet_bands.push(quiet);
-            }
+            quiet_bands.push(quiet);
         }
         *lengths.last_mut().unwrap() += 1;
         prev = Some(quiet);
     }
-    if tight {
-        // Equal line spacing often survives varying glyph heights. Merge
-        // ink with its quiet trailing gap when they fit as a single column
-        // string. The decoder already accepts arbitrary heights in 1..=24.
-        let mut joined = Vec::with_capacity(lengths.len());
-        let mut heights = [0usize; HEIGHT + 1];
-        let mut i = 0;
-        while i < lengths.len() {
-            let mut h = lengths[i];
-            if !quiet_bands[i]
-                && i + 1 < lengths.len()
-                && quiet_bands[i + 1]
-                && h + lengths[i + 1] <= HEIGHT as u8
-            {
-                h += lengths[i + 1];
-                heights[h as usize] += 1;
-                i += 1;
-            }
-            joined.push(h);
+    // Equal line spacing often survives varying glyph heights. Merge
+    // ink with its quiet trailing gap when they fit as a single column.
+    let mut joined = Vec::with_capacity(lengths.len());
+    let mut heights = [0usize; HEIGHT + 1];
+    let mut i = 0;
+    while i < lengths.len() {
+        let mut h = lengths[i];
+        if !quiet_bands[i]
+            && i + 1 < lengths.len()
+            && quiet_bands[i + 1]
+            && h + lengths[i + 1] <= HEIGHT as u8
+        {
+            h += lengths[i + 1];
+            heights[h as usize] += 1;
             i += 1;
         }
-        if heights.into_iter().max().unwrap() >= lengths.len().div_ceil(4).max(4) {
-            return joined;
-        }
+        joined.push(h);
+        i += 1;
+    }
+    if heights.into_iter().max().unwrap() >= lengths.len().div_ceil(4).max(4) {
+        return joined;
     }
     lengths
 }
@@ -73,7 +68,7 @@ pub fn encode(size: Size, rgb: &[u8], limit: usize) -> Result<Option<Vec<u8>>> {
         return Err(bad("seed RGB size"));
     }
     let w = size.width();
-    let groups = layout(rgb, w, limit < size.bytes() / 90);
+    let groups = layout(rgb, w);
     if groups.len() > size.height() / 4 {
         return Ok(None);
     }
@@ -82,46 +77,55 @@ pub fn encode(size: Size, rgb: &[u8], limit: usize) -> Result<Option<Vec<u8>>> {
     let mut slots = vec![u16::MAX; SLOTS];
     let mut book = Vec::<(usize, usize)>::new();
     let mut literals = Vec::new();
-    let mut y = 0;
-    for h in groups {
-        let h = usize::from(h);
-        let mut column = [0; HEIGHT * 3];
-        let bytes = &mut column[..h * 3];
-        for x in 0..w {
-            let mut hash = h as u32;
-            for (i, pixel) in bytes.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-                let p = 3 * ((y + i) * w + x);
-                pixel.copy_from_slice(&rgb[p..p + 3]);
-                let value = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], 0]);
-                hash = (hash ^ value).wrapping_mul(0x9e3779b1);
-            }
-            let key = (hash >> 17) as usize;
-            let mut found = false;
-            for step in 0..32 {
-                let slot = &mut slots[(key + step) & (SLOTS - 1)];
-                if *slot == u16::MAX {
-                    if book.len() == BOOK {
-                        return Ok(None);
-                    }
-                    *slot = book.len() as u16;
-                    book.push((literals.len(), bytes.len()));
-                    literals.extend_from_slice(bytes);
-                    plain.extend_from_slice(&[0, 0]); // define the next column
-                } else {
-                    let (off, len) = book[usize::from(*slot)];
-                    if &literals[off..off + len] != bytes {
-                        continue;
-                    }
-                    plain.extend_from_slice(&(*slot + 1).to_le_bytes());
+    let mut intern = |hash: u32, bytes: &[u8]| -> Option<u16> {
+        let key = (hash >> 17) as usize;
+        for step in 0..32 {
+            let slot = &mut slots[(key + step) & (SLOTS - 1)];
+            if *slot == u16::MAX {
+                if book.len() == BOOK {
+                    return None;
                 }
-                found = true;
-                break;
+                *slot = book.len() as u16;
+                book.push((literals.len(), bytes.len()));
+                literals.extend_from_slice(bytes);
+                return Some(0); // define the next column
             }
-            if !found {
-                return Ok(None);
+            let (off, len) = book[usize::from(*slot)];
+            if &literals[off..off + len] == bytes {
+                return Some(*slot + 1);
             }
         }
-        y += h;
+        None
+    };
+    // Transpose a small tile at a time so the column strings and independent
+    // hash chains stay hot even on a wide desktop. A hash never proves a match.
+    const TILE: usize = 128;
+    let mut columns = [[0u8; HEIGHT * 3]; TILE];
+    let mut hashes = [0u32; TILE];
+    let mut rows = rgb;
+    for h in groups {
+        let h = usize::from(h);
+        let (band, rest) = rows.split_at(3 * w * h);
+        rows = rest;
+        for x in (0..w).step_by(TILE) {
+            let n = (w - x).min(TILE);
+            hashes[..n].fill(h as u32);
+            for (i, row) in band.chunks_exact(3 * w).enumerate() {
+                let pixels = &row.as_chunks::<3>().0[x..x + n];
+                for ((column, hash), &[r, g, b]) in columns.iter_mut().zip(&mut hashes).zip(pixels)
+                {
+                    column[3 * i..3 * i + 3].copy_from_slice(&[r, g, b]);
+                    let value = u32::from_le_bytes([r, g, b, 0]);
+                    *hash = (*hash ^ value).wrapping_mul(0x9e3779b1);
+                }
+            }
+            for (column, &hash) in columns.iter().zip(&hashes[..n]) {
+                let Some(id) = intern(hash, &column[..h * 3]) else {
+                    return Ok(None);
+                };
+                plain.extend_from_slice(&id.to_le_bytes());
+            }
+        }
     }
     if let Some((_, colors)) = palette::encode(&literals, 1, false) {
         plain.extend((literals.len() as u32).to_be_bytes());
@@ -135,12 +139,8 @@ pub fn encode(size: Size, rgb: &[u8], limit: usize) -> Result<Option<Vec<u8>>> {
     }
     let mut out = Vec::from((plain.len() as u32).to_be_bytes());
     out.extend(crc32fast::hash(rgb).to_be_bytes());
-    let compression = if limit < size.bytes() / 90 {
-        Compression::new(5)
-    } else {
-        Compression::fast()
-    };
-    let mut codec = DeflateEncoder::new(out, compression);
+    // Link credit is an admission limit, not a compression preset.
+    let mut codec = DeflateEncoder::new(out, Compression::new(5));
     codec.write_all(&plain)?;
     let out = codec.finish()?;
     Ok((out.len() <= limit).then_some(out))
@@ -243,8 +243,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(layout(&rgb, w, false).len(), 12);
-        assert_eq!(layout(&rgb, w, true), [20; 6]);
+        assert_eq!(layout(&rgb, w), [20; 6]);
     }
 
     #[test]

@@ -30,8 +30,10 @@ riv-hybrid decode input.hybrid.riv output.rgb
 ```
 
 - `FPS`: 1–240. `KBPS`: 64–500000. `BURST_MS` sets the byte allowance for a lossless refresh when there is a video fallback. It is not a latency guarantee. With video enabled, `0` skips lossless trials.
-- `FORMAT`: `none`, `av1`, `hevc` or `h264`. Video requires even dimensions. The sender can automatically use a column seed for a tight refresh budget and the [scroll atlas](../docs/core.md#scroll-atlas) for newly exposed rows.
+- `FORMAT`: `none`, `av1`, `hevc` or `h264`. Video requires even dimensions. The sender can automatically use a [column seed](../docs/core.md#column-seed) for an independent desktop and the [scroll atlas](../docs/core.md#scroll-atlas) for newly exposed rows.
 - The encoder prints one CSV row per sample. `mode` is `screen`, `spatial`, `hold` or the full-screen video codec. `reason` explains the choice, `base` is the outer dependency, `x,y,w,h` describe the active crop, and `bytes` counts the record, not the recording's length prefix. A HOLD has zero bytes.
+
+With video enabled, the sender tries a column dictionary for large, non-uniform desktop keys, including the desktop behind a video window. The byte allowance determines whether a record fits, not the dictionary layout or compression level. If the dictionary fills up or the seed is too large, the sender tries ordinary Core strips under the same limit before falling back to video. Neither rejected attempt advances a reference.
 
 ### Spatial encoding
 
@@ -106,6 +108,10 @@ See [RIV GPU](../gpu/README.md) for one D3D11 implementation.
 ## Delivery and recovery
 
 If using the optional [`RateController`](src/rate.rs), call `admit()` before encoding. Check `can_send(actual_bytes)` before publication, then register `on_sent()` just before sending. If the window is full, retain the encoded record and wait. **Do not discard it and submit the next frame**: the encoder has already advanced its reference. Process cumulative receipts with `on_feedback()`. The [UDP loopback test](tests/packet_loop.rs) shows this sequence.
+
+Before the first receipt on a path, the provisional RTT starts at 80 ms and can grow to 200 ms as paced records are sent. The first record's serialization allowance is capped at the elapsed span of those sends. Waiting, HOLDs and old-path traffic cannot expand credit. The first valid receipt replaces the estimate. The 32-record and 4 MiB caps still apply, with the usual exception for a single record on an empty flight.
+
+On leaving full-screen video, a close match can reuse the frozen desktop after the reversal guard. A different desktop can qualify after two quiet edits; unchanged video retains the four-sample guard. A settled desktop or an idle window reveal that fails the delta trial may establish a new independent desktop under the refresh allowance. This does not make the record a transport key.
 
 On a missing dependency, decoder failure or final-record timeout, retain the current display. Signal the sender to call `request_refresh()` and resubmit the latest image, even on an idle desktop. `request_refinement()` instead retries an exact update on an unchanged video capture after a budget change; it does not repair loss.
 
