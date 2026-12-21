@@ -24,7 +24,9 @@ The header is **19 bytes**. Only the first 15 bytes (`config`) participate in su
 | `fps` | 1–240 samples per second |
 | `video` | `0` for no video, `2` for AV1, `3` for HEVC, `4` for H.264. Reject all other byte values. |
 
-Select at most one video codec supported by both endpoints. Every receiver supports [column seeds](core.md#column-seed) and [scroll atlas strips](core.md#scroll-atlas); the encoder decides when to use them.
+Select at most one video codec supported by both endpoints. If there is no common format, use `video=0` and send only lossless desktop updates. Every receiver supports [column seeds](core.md#column-seed) and [scroll atlas strips](core.md#scroll-atlas); the encoder decides when to use them.
+
+The application can exchange `VideoSet::bits()` before session creation. This **capability set** is not the `video` field: each supported format contributes `1 << video_id` (AV1 = 4, HEVC = 8, H.264 = 16). The empty set is zero. No codec is implicit. `VideoSet::from_bits` ignores unknown capability bits, but unknown selected codec IDs in the session header are invalid.
 
 ## Media records
 

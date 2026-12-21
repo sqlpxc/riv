@@ -20,7 +20,7 @@ pub use riv_core::{Damage, Region, Size, STRIP};
 pub use sender::{Decision, FramePacket, Reason, Sender};
 pub use spatial::{Partition, RegionStatus};
 use std::io::{self, Result};
-pub use wire::{Mode, Overlay, Record, Session, Video, HEADER, OVERHEAD};
+pub use wire::{Mode, Overlay, Record, Session, Video, VideoSet, HEADER, OVERHEAD};
 
 // A browser worker running wasm32-unknown-unknown has no std::thread::spawn.
 // Keep multi-strip frames decodable without shared memory or a Rayon pool.
@@ -34,6 +34,22 @@ pub struct AccessUnit {
     pub bytes: Vec<u8>,
     /// Must be independently decodable, including parameter sets.
     pub key: bool,
+}
+
+/// Backend for sessions negotiated without video. An unexpected video
+/// request is an error, never a reason to return a fabricated picture.
+pub struct NoVideo;
+
+impl VideoEncoder for NoVideo {
+    fn encode(&mut self, _: &[u8], _: bool) -> Result<AccessUnit> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+impl VideoDecoder for NoVideo {
+    fn decode(&mut self, _: &[u8], _: bool) -> Result<Vec<u8>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 pub trait VideoEncoder {

@@ -48,10 +48,10 @@ tick=3 base=1 bytes=50
 
 ```toml
 [dependencies]
-riv-hybrid = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.1" }
+riv-hybrid = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.2" }
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
-riv-gpu = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.1" }
+riv-gpu = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.2" }
 ```
 
 收发端请使用同一版本。已有传输通道的应用可参考[消息收发和画布更新](hybrid/README.md#ordered-messages-and-native-canvas-output)。[发布页](https://github.com/sqlpxc/riv/releases)提供 Windows 和 Linux x64 回放工具、浏览器解码器及 SHA-256 校验值。

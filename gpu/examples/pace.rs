@@ -9,8 +9,8 @@ fn main() {
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn main() -> anyhow::Result<()> {
     use anyhow::{bail, ensure, Context};
-    use riv_gpu::d3d11::{Device, Path, Preset, Stream, Timing};
-    use riv_hybrid::{recording, Budget, Decision, Mode, Size};
+    use riv_gpu::d3d11::{Device, Path, Preset, Stream, StreamConfig, Timing};
+    use riv_hybrid::{recording, Budget, Decision, Mode, Size, VideoSet};
     use std::{
         fs::File,
         io::{self, BufReader, BufWriter, Read, Write},
@@ -30,7 +30,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     ensure!(
         (11..=12).contains(&args.len()),
-        "pace W H FPS KBPS av1|hevc|h264 full|tiles|gpu|packed|interactive|whole|video fifo|latest CYCLES STALL_MS input.rgb out.hybrid.riv [p1..p7]"
+        "pace W H FPS KBPS none|av1|hevc|h264 full|tiles|gpu|packed|interactive|whole|video fifo|latest CYCLES STALL_MS input.rgb out.hybrid.riv [p1..p7]"
     );
     let preset = match args.get(11).map(String::as_str).unwrap_or("p4") {
         "p1" => Preset::P1,
@@ -46,7 +46,7 @@ fn main() -> anyhow::Result<()> {
     let fps = args[2].parse()?;
     let kbps = args[3].parse()?;
     let session = recording::session(size, fps, &args[4])?;
-    ensure!(session.video().is_some(), "select a hardware codec");
+    let decoders = session.video().map_or(VideoSet::NONE, VideoSet::only);
     let path = match args[5].as_str() {
         "full" => Path::Full,
         "tiles" => Path::Tiles,
@@ -83,7 +83,14 @@ fn main() -> anyhow::Result<()> {
         input.read_exact(&mut buf)?;
         images.push(d.upload(&buf)?);
     }
-    let mut stream = Stream::with_preset(d, session, kbps, path, preset)?;
+    let config = StreamConfig {
+        path,
+        preset,
+        require_video: session.video().is_some(),
+        ..StreamConfig::new(session.id(), fps, kbps, decoders)
+    };
+    let mut stream = Stream::open_auto(d, config)?;
+    ensure!(stream.session() == session, "replay format changed");
     if args[5] == "whole" {
         stream.set_partition(riv_hybrid::Partition::Whole)?;
     }

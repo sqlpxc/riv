@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "riv-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "riv-gpu"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "libloading",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "riv-hybrid"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crc32fast",
  "rayon-core",
@@ -143,16 +143,16 @@ dependencies = [
 
 [[package]]
 name = "riv-web"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "riv-hybrid",
 ]
 
 [[package]]
 name = "rusty_nvenc"
-version = "0.6.1"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f75fec84b8195ba007ab2057860c3be643d6f044795411acb98785e520be00a"
+checksum = "a98f4354d89d64eb0892afee32bc06edf1945b6ef1ca0a0e846c3eef457902b8"
 
 [[package]]
 name = "simd-adler32"

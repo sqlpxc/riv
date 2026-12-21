@@ -67,12 +67,12 @@ Start with the [self-contained round trip](examples/roundtrip.rs):
 cargo run --locked -p riv-hybrid --example roundtrip
 ```
 
-1. **Choose video.** Pass the available encoders and decoders to `Video::negotiate`. It picks the first sender preference the receiver supports, or `None` for lossless only. Create `Session::new(id, size, fps, video)`.
+1. **Choose video.** Both endpoints explicitly advertise a [`VideoSet`](../docs/README.md#session-header), for example `VideoSet::HEVC | VideoSet::H264`. `Video::negotiate(encoders, decoders)` selects the preferred common codec (AV1, then HEVC, then H.264), or `None` for lossless only. Create `Session::new(id, size, fps, video)`. If encoder availability is only known at initialization, try `decoders.iter()` in preference order, or use [`Stream::open_auto`](../gpu/README.md#automatic-video-selection) for NVENC.
 2. **Open the session.** Exchange `session.header()` over a reliable authenticated channel. The peer calls `Session::parse` and checks the selected codec. Create `Sender` and `Receiver` for this session.
 3. **Submit a complete source.** Call `Sender::submit(rgb, budget, backend)`. `Budget::from_link(kbps, fps, burst_ms, queued_bytes)` limits lossless trials only if video is an option. `Decision.packet == None` is a HOLD. Otherwise deliver the entire record in order. `Decision.base` is zero for an independent record or a HOLD.
 4. **Display a committed frame.** Pass each record to `Receiver::apply`, then read RGB24 from `display()`. For hardware video decode, `SurfaceReceiver::apply_with` can retain an immutable output surface instead of copying RGB back to the CPU.
 
-Implement [`VideoEncoder` and `VideoDecoder`](src/lib.rs) for a custom synchronous backend. Each call must produce one access unit or one picture, without reordering. On reset, start from an empty decoder state and verify an independent frame.
+For a lossless-only session pass `&mut riv_hybrid::NoVideo` to `submit` and `apply`. No external codec is needed. Otherwise implement [`VideoEncoder` and `VideoDecoder`](src/lib.rs) for a custom synchronous backend. Each call must produce one access unit or one picture, without reordering. On reset, start from an empty decoder state and verify an independent frame.
 
 On WebAssembly targets, Hybrid processes Core strips on the calling thread and does not start a speculative worker. This lets a browser worker run the receiver without shared memory or a thread pool. The wire format is identical to native builds.
 
@@ -85,7 +85,7 @@ For a transport that already preserves message boundaries and has a keyframe fla
 Use `CanvasDecoder` when the display and video decoder live outside Rust. The same API works natively and through the optional [browser binding](../web/README.md). It does not require a browser, GPU, or video library to decode the screen layer.
 
 ```rust,ignore
-let mut decoder = riv_hybrid::CanvasDecoder::new(Some(riv_hybrid::Video::H264));
+let mut decoder = riv_hybrid::CanvasDecoder::new(session.video());
 let mut update = Vec::new();
 // For each authenticated, ordered message, using the negotiated display size:
 update.clear();

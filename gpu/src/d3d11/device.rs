@@ -12,6 +12,8 @@ use windows::{
     },
 };
 
+const NVIDIA_VENDOR_ID: u32 = 0x10de;
+
 pub struct Device {
     pub(super) device: ID3D11Device,
     pub(super) ctx: ID3D11DeviceContext,
@@ -52,7 +54,7 @@ impl Device {
                 let adapter = factory
                     .EnumAdapters1(index)
                     .context("NVIDIA adapter not found")?;
-                if adapter.GetDesc1()?.VendorId != 0x10de {
+                if adapter.GetDesc1()?.VendorId != NVIDIA_VENDOR_ID {
                     continue;
                 }
                 let mut device = None;
@@ -114,6 +116,17 @@ impl Device {
             unsafe { lock.Enter() };
         }
         ComputeGuard(self.shared.as_ref())
+    }
+
+    pub(super) fn check_nvenc_adapter(&self) -> Result<()> {
+        let dxgi: IDXGIDevice = self.device.cast()?;
+        // SAFETY: query the adapter of this live device, not the system default.
+        let adapter = unsafe { dxgi.GetAdapter()?.GetDesc()? };
+        ensure!(
+            adapter.VendorId == NVIDIA_VENDOR_ID,
+            "NVENC requires an NVIDIA adapter"
+        );
+        Ok(())
     }
 
     pub(super) fn desc(&self) -> D3D11_TEXTURE2D_DESC {
@@ -203,9 +216,9 @@ impl Device {
 
 pub(super) struct VideoPath {
     pub requested_kbps: u32,
-    session: Session,
+    pub(super) session: Session,
     preset: Preset,
-    full: Pipe,
+    full: Option<Pipe>,
     crop: Option<(Region, Pipe, u32)>,
 }
 
@@ -224,27 +237,38 @@ impl VideoPath {
             requested_kbps: kbps,
             session: s,
             preset,
-            full: Pipe::new(d, s, kbps, preset, None)?,
+            full: s
+                .video()
+                .map(|_| Pipe::new(d, s, kbps, preset, None))
+                .transpose()?,
             crop: None,
         })
     }
 
     pub fn kbps(&self) -> u32 {
-        self.full.encoder.kbps()
+        self.full.as_ref().map_or(0, |pipe| pipe.encoder.kbps())
     }
 
     pub fn dynamic(&self) -> bool {
-        self.full.encoder.dynamic()
+        self.full
+            .as_ref()
+            .is_some_and(|pipe| pipe.encoder.dynamic())
     }
 
     pub fn set_bitrate(&mut self, kbps: u32) -> Result<bool> {
-        let changed = self.full.encoder.set_bitrate(kbps)?;
+        let Some(full) = self.full.as_mut() else {
+            return Ok(false);
+        };
+        let changed = full.encoder.set_bitrate(kbps)?;
         self.requested_kbps = kbps;
         Ok(changed)
     }
 
     pub fn encode(&mut self, frame: &Frame, key: bool) -> Result<AccessUnit> {
-        self.full.encode(frame, key)
+        self.full
+            .as_mut()
+            .context("video disabled")?
+            .encode(frame, key)
     }
 
     pub fn encode_region(

@@ -10,10 +10,80 @@ pub enum Video {
 }
 
 impl Video {
-    /// The sender orders its available encoders. A receiver can omit expensive
-    /// software-only decoders, or decline video altogether.
-    pub fn negotiate(encoders: &[Self], decoders: &[Self]) -> Option<Self> {
-        encoders.iter().copied().find(|v| decoders.contains(v))
+    const PREFERENCE: [Self; 3] = [Self::Av1, Self::Hevc, Self::H264];
+
+    pub fn from_id(id: u8) -> Option<Self> {
+        Self::PREFERENCE
+            .into_iter()
+            .find(|codec| *codec as u8 == id)
+    }
+
+    /// No common video format means an exact desktop-only session.
+    pub fn negotiate(encoders: VideoSet, decoders: VideoSet) -> Option<Self> {
+        encoders.intersection(decoders).iter().next()
+    }
+}
+
+/// Explicit video capabilities. Bit `1 << video_id` denotes support for
+/// that wire codec. Zero means no video, never an implicit H.264 baseline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoSet(u8);
+
+impl VideoSet {
+    pub const NONE: Self = Self(0);
+    pub const AV1: Self = Self::only(Video::Av1);
+    pub const HEVC: Self = Self::only(Video::Hevc);
+    pub const H264: Self = Self::only(Video::H264);
+    pub const ALL: Self = Self(Self::AV1.0 | Self::HEVC.0 | Self::H264.0);
+
+    pub const fn only(codec: Video) -> Self {
+        Self(1 << codec as u8)
+    }
+
+    /// Unknown capability bits do not authorize an encoder.
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & Self::ALL.0)
+    }
+
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, codec: Video) -> bool {
+        self.0 & Self::only(codec).0 != 0
+    }
+
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// Enumerate once per format in RIV preference order, including when
+    /// hardware availability can only be determined by opening the encoder.
+    pub fn iter(self) -> impl Iterator<Item = Video> {
+        Video::PREFERENCE
+            .into_iter()
+            .filter(move |&v| self.contains(v))
+    }
+}
+
+impl std::ops::BitOr for VideoSet {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::fmt::Display for Video {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Av1 => "AV1",
+            Self::Hevc => "HEVC",
+            Self::H264 => "H.264",
+        })
     }
 }
 
@@ -89,6 +159,9 @@ impl Session {
         })
     }
 
+    pub fn id(self) -> u64 {
+        self.id
+    }
     pub fn size(self) -> Size {
         self.size
     }
@@ -137,10 +210,7 @@ impl Session {
         }
         let video = match h[14] {
             0 => None,
-            2 => Some(Video::Av1),
-            3 => Some(Video::Hevc),
-            4 => Some(Video::H264),
-            _ => return Err(bad("unknown video codec")),
+            id => Some(Video::from_id(id).ok_or_else(|| bad("unknown video codec"))?),
         };
         let short = |i| u16::from_be_bytes([h[i], h[i + 1]]);
         Self::new(

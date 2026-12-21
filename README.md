@@ -47,10 +47,10 @@ Add the session library to `Cargo.toml`. It includes Core. The GPU backend is op
 
 ```toml
 [dependencies]
-riv-hybrid = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.1" }
+riv-hybrid = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.2" }
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
-riv-gpu = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.1" }
+riv-gpu = { git = "https://github.com/sqlpxc/riv", tag = "v0.1.2" }
 ```
 
 Use the same tag on both ends. See [ordered messages and canvas output](hybrid/README.md#ordered-messages-and-native-canvas-output) for integration with an existing transport. [Releases](https://github.com/sqlpxc/riv/releases) include Windows and Linux x64 replay tools, the browser decoder and SHA-256 checksums.
