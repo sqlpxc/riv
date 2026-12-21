@@ -2,16 +2,19 @@
 
 [Measured results](../docs/performance.md) · [Core codec](../core/README.md) · [Hybrid replay](../hybrid/README.md#offline-replay) · [GPU checks](../gpu/README.md#hardware-checks)
 
-Use these tools to answer two different questions:
+Choose the benchmark that matches the question:
 
-- **How many bytes and how much processing time does lossless RGB require?** [`lossless.py`](lossless.py) compares Core with software encoders using identical packed RGB24 input. It rejects a reconstruction if its length or SHA-256 differs from the source.
-- **What changes when a desktop session can switch to video?** [`hybrid/verify.py`](../hybrid/verify.py) measures record bytes and verifies the mode transitions. Video pixels need not be lossless, so this is a separate experiment.
+- **CPU versus NVENC — desktop and full-screen motion.** [Replay the same 1080p frames](../docs/performance.md#replay-the-cpu-and-nvenc-tests) with `paced` (lossless Core in RAM) and `pace` (lossy video from D3D11 textures). The per-frame measurements exclude file I/O and initial upload.
+- **CPU only — lossless RGB.** [`lossless.py`](lossless.py) runs RIV Core, x264 RGB, x265 and libaom on identical packed RGB24 input. Both encoding and decoding use software. The script rejects a reconstruction if its length or SHA-256 differs from the source.
+- **CPU + NVENC — switching between desktop and video.** [`hybrid/verify.py`](../hybrid/verify.py) measures record bytes and verifies mode transitions. Both the video-only and Hybrid runs use NVENC hardware encoding for video. RIV Core handles lossless updates on the CPU. Video pixels need not be lossless, so this is a separate experiment.
 
-Neither experiment measures capture-to-display latency.
+None of these experiments measures capture-to-display latency.
 
 ## Spatial video windows
 
 [`spatial.py`](spatial.py) replays identical RGB inputs through `whole` and `auto` using real Hybrid records. Each clip contains 12 desktop samples, 120 samples with a video window, then another 12 desktop samples. The encoder receives **no rectangle hint**. The independent parser validates the layered dependencies and the decoder is checked against ground truth outside the window and after closure. The test reports RGB PSNR inside the window, record bytes and process wall times. `--gpu` also measures sender service times from the D3D11 `pace` example; these exclude capture, network, decoding and display.
+
+**Both modes require NVENC.** By default, the sender uses PyAV to drive NVENC. `--gpu` switches to the native D3D11/NVENC sender; it does not move lossless encoding off the CPU. Both modes use the same [software video decoder](../hybrid/video.py) for verification.
 
 Use the [NVENC replay prerequisites](../hybrid/README.md#optional-video-backend), FFmpeg on `PATH` for `detail`, and a fresh directory per run:
 

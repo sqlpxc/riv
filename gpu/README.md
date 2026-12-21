@@ -59,4 +59,4 @@ cargo build --locked --release --workspace --bins --examples
 python gpu/measure.py --run runs/gpu-check --quick
 ```
 
-The [measurement script](measure.py) uses synthetic input, compares readback and queue policies, and validates recordings offline. The [published performance comparison](../docs/performance.md) uses a separate PyAV/NVENC replay; it is not a D3D11 capture benchmark.
+The [measurement script](measure.py) uses synthetic input, compares readback and queue policies, and validates recordings offline. The published [video window results](../docs/performance.md#spatial-versus-whole-frame-hybrid) use preloaded D3D11 textures and NVENC. The [editor/video switching results](../docs/performance.md#hybrid-versus-video-only) use PyAV to drive NVENC instead. In both tests, RIV Core encodes lossless updates on the CPU. Neither test measures desktop capture.
