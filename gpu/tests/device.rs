@@ -1,16 +1,61 @@
 #![cfg(all(windows, target_arch = "x86_64"))]
 
 use anyhow::Result;
-use riv_gpu::d3d11::{Device, Path, Preset, Stream};
-use riv_hybrid::{Budget, Mode, Reason, Session, Size, Video};
+use riv_gpu::d3d11::{Device, Path, Preset, Stream, StreamConfig};
+use riv_hybrid::{Budget, Mode, Reason, Session, Size, Video, VideoSet};
+
+fn av1(id: u64, kbps: u32, path: Path) -> StreamConfig {
+    StreamConfig {
+        path,
+        require_video: true,
+        ..StreamConfig::new(id, 60, kbps, VideoSet::AV1)
+    }
+}
+
+#[test]
+#[ignore = "requires a D3D11 capture device"]
+fn empty_video_set_runs_lossless_without_nvenc() -> Result<()> {
+    use riv_hybrid::{SurfaceReceiver, HEADER};
+    let size = Size::new(640, 360)?;
+    let config = StreamConfig::new(91, 60, 8000, VideoSet::NONE);
+    let mut stream = Stream::open_auto(Device::nvidia(size)?, config)?;
+    let s = stream.session();
+    assert_eq!(s.video(), None);
+    assert!(!stream.supports_dynamic_bitrate());
+    assert_eq!(stream.bitrate_kbps(), 0);
+    assert!(!stream.set_bitrate(4000)?);
+    let mut rx = SurfaceReceiver::<()>::new(s);
+    let budget = Budget::from_link(4000, 60, 0, 0);
+    for i in 0..2 {
+        let rgb: Vec<_> = (0..size.bytes()).map(|x| (x * 17 + i) as u8).collect();
+        let frame = stream.device().upload(&rgb)?;
+        let p = stream.submit_framed(&frame, 4000, budget, false)?.unwrap();
+        assert_eq!(p.key, i == 0);
+        let record = if p.key {
+            assert_eq!(Session::parse(&p.data[..HEADER])?, s);
+            &p.data[HEADER..]
+        } else {
+            &p.data[..]
+        };
+        assert_eq!(s.inspect(record)?.mode, Mode::Screen);
+        rx.apply_with(record, |_, _| unreachable!())?;
+        assert!(rx.screen_update(None).unwrap().rgb == rgb);
+        assert!(stream.submit_framed(&frame, 8000, budget, false)?.is_none());
+    }
+    Ok(())
+}
 
 #[test]
 #[ignore = "requires D3D11 and dynamic H.264 NVENC"]
 fn framed_video_changes_bitrate_without_losing_desktop_history() -> Result<()> {
     use riv_hybrid::{CanvasDecoder, CANVAS_HEADER, HEADER};
     let size = Size::new(640, 360)?;
-    let session = Session::new(91, size, 60, Some(Video::H264))?;
-    let mut stream = Stream::new(Device::nvidia(size)?, session, 8000, Path::Interactive)?;
+    let config = StreamConfig {
+        require_video: true,
+        ..StreamConfig::new(91, 60, 8000, VideoSet::H264)
+    };
+    let mut stream = Stream::open_auto(Device::nvidia(size)?, config)?;
+    let session = stream.session();
     let mut rx = CanvasDecoder::new(session.video());
     let screen = stream.device().upload(&vec![0; size.bytes()])?;
     let motion = stream.device().upload(&vec![127; size.bytes()])?;
@@ -45,7 +90,6 @@ fn framed_video_changes_bitrate_without_losing_desktop_history() -> Result<()> {
 fn spatial_clipped_tiles_hold_each_layer_and_restore() -> Result<()> {
     use riv_hybrid::{Partition, Region, SurfaceReceiver};
     let size = Size::new(642, 362)?;
-    let s = Session::new(17, size, 60, Some(Video::Av1))?;
     let room = Budget::from_link(8_000, 60, 200, 0);
     let r = Region {
         left: 154,
@@ -53,7 +97,8 @@ fn spatial_clipped_tiles_hold_each_layer_and_restore() -> Result<()> {
         right: 474,
         bottom: 266,
     };
-    let mut stream = Stream::new(Device::nvidia(size)?, s, 8000, Path::Interactive)?;
+    let mut stream = Stream::open_auto(Device::nvidia(size)?, av1(17, 8000, Path::Interactive))?;
+    let s = stream.session();
     let mut rx = SurfaceReceiver::<u32>::new(s);
     let mut rgb = vec![33; size.bytes()];
     let index = |x, y| ((y * size.width()) + x) * 3usize;
@@ -115,15 +160,14 @@ fn spatial_clipped_tiles_hold_each_layer_and_restore() -> Result<()> {
 #[ignore = "requires D3D11 and NVENC AV1"]
 fn video_only_preserves_references_and_never_maps_a_capture() -> Result<()> {
     let size = Size::new(640, 360)?;
-    let session = Session::new(98, size, 120, Some(Video::Av1))?;
     let room = Budget::from_link(64_000, 120, 200, 0);
-    let mut stream = Stream::with_preset(
-        Device::nvidia(size)?,
-        session,
-        8000,
-        Path::VideoOnly,
-        Preset::P1,
-    )?;
+    let config = StreamConfig {
+        preset: Preset::P1,
+        fps: 120,
+        ..av1(98, 8000, Path::VideoOnly)
+    };
+    let mut stream = Stream::open_auto(Device::nvidia(size)?, config)?;
+    let session = stream.session();
     let rgb = vec![123; size.bytes()];
     let f = stream.device().upload(&rgb)?;
     let (first, t) = stream.submit(&f, room)?;
@@ -159,8 +203,8 @@ fn sparse_rgb_pack_clips_falls_back_and_survives_a_rejected_trial() -> Result<()
         }
     }
     let size = Size::new(642, 362)?;
-    let s = Session::new(90, size, 60, Some(Video::Av1))?;
-    let mut tx = Stream::new(Device::nvidia(size)?, s, 8000, Path::Interactive)?;
+    let mut tx = Stream::open_auto(Device::nvidia(size)?, av1(90, 8000, Path::Interactive))?;
+    let s = tx.session();
     let mut rx = riv_hybrid::Receiver::new(s);
     let mut rgb = vec![2; size.bytes()];
     let room = Budget::from_link(32_000, 60, 200, 0);
@@ -220,8 +264,8 @@ fn sparse_rgb_pack_clips_falls_back_and_survives_a_rejected_trial() -> Result<()
 #[ignore = "requires D3D11 and NVENC AV1"]
 fn rearm_a_static_desktop_after_send_credit_returns() -> Result<()> {
     let size = Size::new(640, 360)?;
-    let s = Session::new(123, size, 60, Some(Video::Av1))?;
-    let mut stream = Stream::new(Device::nvidia(size)?, s, 8000, Path::Interactive)?;
+    let mut stream = Stream::open_auto(Device::nvidia(size)?, av1(123, 8000, Path::Interactive))?;
+    let s = stream.session();
     let frame = stream.device().upload(&vec![15; size.bytes()])?;
     let empty = Budget {
         refresh: 0,
@@ -253,8 +297,8 @@ fn packed_scroll_and_reversal_match_original_with_clipped_tiles() -> Result<()> 
         }
     }
     let size = Size::new(642, 362)?;
-    let session = Session::new(70, size, 60, Some(Video::Av1))?;
-    let mut stream = Stream::new(Device::nvidia(size)?, session, 64000, Path::PackedScroll)?;
+    let mut stream = Stream::open_auto(Device::nvidia(size)?, av1(70, 64000, Path::PackedScroll))?;
+    let session = stream.session();
     let mut rx = riv_hybrid::Receiver::new(session);
     for (i, offset) in [0, 9, 18, 27, 18, 9, 8, 11, 32, 9, 14]
         .into_iter()
@@ -302,9 +346,9 @@ fn packed_scroll_and_reversal_match_original_with_clipped_tiles() -> Result<()> 
 #[ignore = "requires D3D11 and NVENC AV1"]
 fn diagonal_prediction_and_textured_video_still_detect_unsampled_pixels() -> Result<()> {
     let size = Size::new(768, 512)?;
-    let s = Session::new(56, size, 60, Some(Video::Av1))?;
     let room = Budget::from_link(64_000, 60, 200, 0);
-    let mut tx = Stream::new(Device::nvidia(size)?, s, 8000, Path::Interactive)?;
+    let mut tx = Stream::open_auto(Device::nvidia(size)?, av1(56, 8000, Path::Interactive))?;
+    let s = tx.session();
     let mut rx = riv_hybrid::SurfaceReceiver::<()>::new(s);
     let mut moved = 0;
     for (left, top) in [(64, 64), (75, 67), (86, 70), (97, 73), (86, 70), (75, 67)] {
@@ -349,12 +393,12 @@ fn diagonal_prediction_and_textured_video_still_detect_unsampled_pixels() -> Res
 #[ignore = "requires D3D11 and NVENC AV1"]
 fn native_holds_edges_video_and_frozen_shadow() -> Result<()> {
     let size = Size::new(640, 360)?;
-    let session = Session::new(4, size, 60, Some(Video::Av1))?;
     let budget = Budget::from_link(8000, 60, 200, 0);
     let device = Device::nvidia(size)?;
     let mut ui = vec![0; size.bytes()];
     let a = device.upload(&ui)?;
-    let mut stream = Stream::new(device, session, 8000, Path::Incremental)?;
+    let mut stream = Stream::open_auto(device, av1(4, 8000, Path::Incremental))?;
+    let session = stream.session();
     let (first, costs) = stream.submit(&a, budget)?;
     assert_eq!(first.mode, Mode::Screen);
     assert_eq!(costs.bgra_bytes, 640 * 360 * 4);
@@ -399,10 +443,10 @@ fn rejected_readback_cannot_poison_frozen_pixels_or_future_damage() -> Result<()
         }
     }
     let size = Size::new(642, 362)?;
-    let session = Session::new(5, size, 60, Some(Video::Av1))?;
     let room = Budget::from_link(4000, 60, 200, 0);
     for path in [Path::Incremental, Path::PackedScroll] {
-        let mut stream = Stream::new(Device::nvidia(size)?, session, 4000, path)?;
+        let mut stream = Stream::open_auto(Device::nvidia(size)?, av1(5, 4000, path))?;
+        let session = stream.session();
         let mut rx = riv_hybrid::Receiver::new(session);
         let mut img = vec![9; size.bytes()];
         let key = stream.device().upload(&img)?;

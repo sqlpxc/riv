@@ -19,10 +19,10 @@ thread_local! {
 pub extern "C" fn open_stream(codec: u32) -> bool {
     let video = match codec {
         0 => None,
-        2 => Some(Video::Av1),
-        3 => Some(Video::Hevc),
-        4 => Some(Video::H264),
-        _ => return false,
+        id => match u8::try_from(id).ok().and_then(Video::from_id) {
+            Some(video) => Some(video),
+            None => return false,
+        },
     };
     STREAM.with_borrow_mut(|s| s.decoder = Some(CanvasDecoder::new(video)));
     true

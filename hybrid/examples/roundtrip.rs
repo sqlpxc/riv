@@ -1,23 +1,11 @@
 //! Send a black frame, hold it, then change one pixel. No video backend needed.
-use riv_hybrid::{AccessUnit, Budget, Receiver, Sender, Session, Size, VideoDecoder, VideoEncoder};
+use riv_hybrid::{Budget, NoVideo, Receiver, Sender, Session, Size, Video, VideoSet};
 use std::io;
 
-struct NoVideo;
-
-impl VideoEncoder for NoVideo {
-    fn encode(&mut self, _: &[u8], _: bool) -> io::Result<AccessUnit> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-}
-
-impl VideoDecoder for NoVideo {
-    fn decode(&mut self, _: &[u8], _: bool) -> io::Result<Vec<u8>> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-}
-
 fn main() -> io::Result<()> {
-    let session = Session::new(1, Size::new(64, 64)?, 60, None)?;
+    let video = Video::negotiate(VideoSet::H264, VideoSet::AV1 | VideoSet::HEVC);
+    assert!(video.is_none());
+    let session = Session::new(1, Size::new(64, 64)?, 60, video)?;
     let mut tx = Sender::new(session);
     let mut rx = Receiver::new(Session::parse(&session.header())?);
     let budget = Budget::from_link(8000, session.fps(), 200, 0);

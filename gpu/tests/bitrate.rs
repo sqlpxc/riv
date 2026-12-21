@@ -1,17 +1,57 @@
 #![cfg(all(windows, target_arch = "x86_64"))]
 
 use anyhow::Result;
-use riv_gpu::d3d11::{Device, Path, Stream};
+use riv_gpu::d3d11::{Device, Path, Stream, StreamConfig};
 use riv_hybrid::rate::{Feedback, RateController};
-use riv_hybrid::{Budget, Mode, Session, Size, Video};
+use riv_hybrid::{Budget, Mode, Session, Size, Video, VideoSet};
+
+#[test]
+#[ignore = "requires D3D11 and dynamic NVENC AV1, HEVC and H.264"]
+fn auto_open_publishes_the_selected_hardware_codec() -> Result<()> {
+    use riv_hybrid::HEADER;
+    use Video::*;
+    let size = Size::new(640, 360)?;
+    for (decoders, expected) in [
+        (VideoSet::ALL, Av1),
+        (VideoSet::H264 | VideoSet::HEVC, Hevc),
+        (VideoSet::H264, H264),
+    ] {
+        let mut stream = Stream::open_auto(
+            Device::nvidia(size)?,
+            StreamConfig {
+                path: Path::VideoOnly,
+                ..StreamConfig::new(7, 60, 8000, decoders)
+            },
+        )?;
+        assert!(stream.supports_dynamic_bitrate());
+        assert_eq!(stream.session(), Session::new(7, size, 60, Some(expected))?);
+        let frame = stream.device().upload(&vec![63; size.bytes()])?;
+        let budget = Budget::from_link(4000, 60, 0, 0);
+        let first = stream.submit_framed(&frame, 4000, budget, true)?.unwrap();
+        assert!(first.key);
+        let session = Session::parse(&first.data[..HEADER])?;
+        assert_eq!(session, stream.session());
+        assert_eq!(
+            session.inspect(&first.data[HEADER..])?.mode,
+            Mode::Video(expected)
+        );
+        assert_eq!(stream.bitrate_kbps(), 4000);
+    }
+    Ok(())
+}
 
 #[test]
 #[ignore = "requires D3D11 and dynamic NVENC AV1, HEVC and H.264"]
 fn live_reconfiguration_no_idr_no_session_restart() -> Result<()> {
     let size = Size::new(640, 360)?;
     for codec in [Video::Av1, Video::Hevc, Video::H264] {
-        let session = Session::new(5, size, 60, Some(codec))?;
-        let mut stream = Stream::new(Device::nvidia(size)?, session, 4000, Path::Incremental)?;
+        let config = StreamConfig {
+            path: Path::Incremental,
+            require_video: true,
+            ..StreamConfig::new(5, 60, 4000, VideoSet::only(codec))
+        };
+        let mut stream = Stream::open_auto(Device::nvidia(size)?, config)?;
+        let session = stream.session();
         assert!(stream.supports_dynamic_bitrate(), "{codec:?}");
         assert!(stream.set_bitrate(0).is_err());
         assert!(stream.set_bitrate(500_001).is_err());
@@ -58,8 +98,15 @@ fn live_reconfiguration_no_idr_no_session_restart() -> Result<()> {
 #[ignore = "requires D3D11 and dynamic NVENC AV1"]
 fn desktop_holds_coalesce_changes_and_blocked_input_is_not_consumed() -> Result<()> {
     let size = Size::new(640, 360)?;
-    let session = Session::new(33, size, 60, Some(Video::Av1))?;
-    let mut tx = Stream::new(Device::nvidia(size)?, session, 8000, Path::Incremental)?;
+    let mut tx = Stream::open_auto(
+        Device::nvidia(size)?,
+        StreamConfig {
+            path: Path::Incremental,
+            require_video: true,
+            ..StreamConfig::new(33, 60, 8000, VideoSet::AV1)
+        },
+    )?;
+    let session = tx.session();
     let mut rate = RateController::new(session, 500, 8000)?;
     let desktop = tx.device().upload(&vec![77; size.bytes()])?;
     let video = tx

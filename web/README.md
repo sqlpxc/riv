@@ -12,10 +12,13 @@ Serve `target/wasm32-unknown-unknown/release/riv_web.wasm` as `application/wasm`
 ```js
 const module = await WebAssembly.compileStreaming(fetch("riv_web.wasm"));
 const decoder = new WebAssembly.Instance(module).exports;
-// Expected codec: 0 lossless only, 2 AV1, 3 HEVC, 4 H.264.
-if (!decoder.open_stream(4)) throw new Error("unknown video codec");
 
 function unpack(key, width, height, packet) {
+  // The selected codec is a single ID, not a capability mask.
+  // 0 = lossless only, 2 = AV1, 3 = HEVC, 4 = H.264.
+  if (key && (packet.length < 19 || !decoder.open_stream(packet[14]))) {
+    throw new Error("invalid session header");
+  }
   const input = decoder.reserve(packet.byteLength);
   if (!input) throw new Error("invalid packet length");
   new Uint8Array(decoder.memory.buffer, input, packet.byteLength).set(packet);

@@ -8,13 +8,13 @@ mod screen;
 pub use device::{Device, Frame};
 pub use screen::ScreenTexture;
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use changes::Changes;
 use device::VideoPath;
 use riv_hybrid::rate::RateController;
 use riv_hybrid::{
     AccessUnit, Budget, Decision, FramePacket, Mode, Observation, Partition, Region, RegionStatus,
-    Sender, Session, Surface, VideoEncoder,
+    Sender, Session, Size, Surface, VideoEncoder, VideoSet,
 };
 use std::{
     io,
@@ -52,6 +52,39 @@ pub enum Preset {
     P7,
 }
 
+/// All stream creation goes through `Stream::open_auto`. Dimensions come
+/// from the device. Supply a singleton set to constrain the video codec.
+#[derive(Clone, Copy, Debug)]
+pub struct StreamConfig {
+    pub session_id: u64,
+    pub fps: u16,
+    pub kbps: u32,
+    pub decoders: VideoSet,
+    pub path: Path,
+    pub preset: Preset,
+    /// Return an error instead of running lossless-only, e.g. to try a
+    /// software video encoder. `Path::VideoOnly` always requires video.
+    pub require_video: bool,
+}
+
+impl StreamConfig {
+    pub fn new(session_id: u64, fps: u16, kbps: u32, decoders: VideoSet) -> Self {
+        Self {
+            session_id,
+            fps,
+            kbps,
+            decoders,
+            path: Path::Interactive,
+            preset: Preset::default(),
+            require_video: false,
+        }
+    }
+
+    fn needs_video(self) -> bool {
+        self.require_video || self.path == Path::VideoOnly
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Timing {
     pub analysis: Duration,
@@ -68,7 +101,6 @@ pub struct Timing {
 
 pub struct Stream {
     device: Device,
-    session: Session,
     sender: Sender,
     changes: Option<Changes>,
     video: VideoPath,
@@ -128,7 +160,7 @@ impl Surface for Input<'_> {
         self.pixels(Some(region))
     }
     fn supports_regions(&self) -> bool {
-        true
+        self.video.session.video().is_some()
     }
     fn region_status(&self, region: Region) -> Option<RegionStatus> {
         self.changes
@@ -194,7 +226,7 @@ impl VideoEncoder for Hardware<'_> {
         self.run(key)
     }
     fn supports_regions(&self) -> bool {
-        true
+        self.0.session.video().is_some()
     }
     fn encode_region(&mut self, rgb: &[u8], region: Region, key: bool) -> io::Result<AccessUnit> {
         self.crop(region, key, Some(rgb))
@@ -211,31 +243,60 @@ impl Surface for Hardware<'_> {
     }
 }
 
-impl Stream {
-    pub fn new(device: Device, session: Session, kbps: u32, path: Path) -> Result<Self> {
-        Self::with_preset(device, session, kbps, path, Preset::default())
+// Open the actual encoder, not a capability probe followed by a second open.
+// No failed candidate may be advertised in a session header.
+fn open_video<T>(
+    config: StreamConfig,
+    size: Size,
+    mut open: impl FnMut(Session) -> Result<T>,
+) -> Result<Option<T>> {
+    let mut failures = Vec::new();
+    for codec in config.decoders.iter() {
+        let session = Session::new(config.session_id, size, config.fps, Some(codec))?;
+        match open(session) {
+            Ok(video) => return Ok(Some(video)),
+            Err(e) => failures.push(format!("{codec}: {e:#}")),
+        }
     }
+    if !config.needs_video() {
+        return Ok(None);
+    }
+    ensure!(!failures.is_empty(), "no video decoder advertised");
+    bail!("no compatible NVENC encoder ({})", failures.join("; "))
+}
 
-    /// Preset selection is session-wide. Bitrate changes do not reset it.
-    pub fn with_preset(
-        device: Device,
-        session: Session,
-        kbps: u32,
-        path: Path,
-        preset: Preset,
-    ) -> Result<Self> {
-        ensure!(
-            device.size == session.size(),
-            "different session dimensions"
-        );
+impl Stream {
+    /// Select an actual dynamic NVENC encoder or an exact desktop-only
+    /// session. An empty decoder set does not load the NVENC driver.
+    /// Always signal the resulting `stream.session()`, not the offer.
+    pub fn open_auto(device: Device, mut config: StreamConfig) -> Result<Self> {
+        ensure!((64..=500_000).contains(&config.kbps), "bad video rate");
+        let screen = Session::new(config.session_id, device.size, config.fps, None)?;
+        if !config.decoders.is_empty() {
+            if let Err(e) = device.check_nvenc_adapter() {
+                if config.needs_video() {
+                    return Err(e);
+                }
+                config.decoders = VideoSet::NONE;
+            }
+        }
+        let video = open_video(config, device.size, |session| {
+            let video = VideoPath::new(&device, session, config.kbps, config.preset)?;
+            ensure!(video.dynamic(), "NVENC dynamic bitrate unavailable");
+            Ok(video)
+        })?;
+        let video = match video {
+            Some(video) => video,
+            None => VideoPath::new(&device, screen, config.kbps, config.preset)?,
+        };
+        let path = config.path;
         Ok(Self {
-            session,
+            sender: Sender::new(video.session),
             changes: (path != Path::VideoOnly)
                 .then(|| Changes::new(&device, path))
                 .transpose()?,
-            video: VideoPath::new(&device, session, kbps, preset)?,
+            video,
             device,
-            sender: Sender::new(session),
             path,
             base: 0,
             previous: None,
@@ -249,7 +310,7 @@ impl Stream {
     }
 
     pub fn session(&self) -> Session {
-        self.session
+        self.video.session
     }
 
     pub fn set_partition(&mut self, policy: Partition) -> Result<()> {
@@ -265,7 +326,7 @@ impl Stream {
         self.video.dynamic()
     }
 
-    /// Last successfully applied NVENC target, not measured throughput.
+    /// Last successfully applied NVENC target, or zero for lossless-only.
     pub fn bitrate_kbps(&self) -> u32 {
         self.video.kbps()
     }
@@ -275,6 +336,9 @@ impl Stream {
     pub fn set_bitrate(&mut self, kbps: u32) -> Result<bool> {
         ensure!(!self.failed, "stream needs recreation");
         ensure!((64..=500_000).contains(&kbps), "bad video rate");
+        if self.session().video().is_none() {
+            return Ok(false);
+        }
         ensure!(
             kbps == self.bitrate_kbps() || self.video.dynamic(),
             "NVENC dynamic bitrate unavailable"
@@ -311,11 +375,9 @@ impl Stream {
             "foreign texture"
         );
         ensure!((64..=500_000).contains(&kbps), "bad video rate");
-        ensure!(
-            kbps == self.bitrate_kbps() || self.video.dynamic(),
-            "NVENC dynamic bitrate unavailable"
-        );
-        self.video.requested_kbps = kbps;
+        if self.session().video().is_some() {
+            self.video.requested_kbps = kbps;
+        }
         if force_key {
             self.request_refresh();
         }
@@ -337,16 +399,17 @@ impl Stream {
     ) -> Result<Option<(Decision, Timing)>> {
         ensure!(!self.failed, "stream needs recreation");
         ensure!(
-            control.session() == self.session,
+            control.session() == self.session(),
             "different rate-control session"
         );
-        ensure!(self.video.dynamic(), "NVENC dynamic bitrate unavailable");
         if !control.admit() {
             return Ok(None);
         }
         // Coalesce changes while showing the desktop. Do not wake the
         // hardware encoder for a HOLD or a successful lossless update.
-        self.video.requested_kbps = control.encoder_kbps();
+        if self.session().video().is_some() {
+            self.video.requested_kbps = control.encoder_kbps();
+        }
         self.submit(frame, control.budget(burst_ms, queued_bytes))
             .map(Some)
     }
@@ -473,5 +536,51 @@ impl Stream {
         }
         self.failed = false;
         Ok((decision, time))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use riv_hybrid::Video::*;
+
+    #[test]
+    fn auto_open_keeps_the_first_working_encoder_and_its_session() -> Result<()> {
+        let size = Size::new(640, 360)?;
+        let mut attempts = Vec::new();
+        let config = StreamConfig::new(7, 60, 8000, VideoSet::ALL);
+        let session = open_video(config, size, |s| {
+            let codec = s.video().unwrap();
+            attempts.push(codec);
+            ensure!(codec != Av1, "no AV1 encoder");
+            Ok(s)
+        })?
+        .unwrap();
+        assert_eq!(attempts, [Av1, Hevc]);
+        assert_eq!(session, Session::new(7, size, 60, Some(Hevc))?);
+        Ok(())
+    }
+
+    #[test]
+    fn auto_open_never_probes_an_unadvertised_codec() -> Result<()> {
+        let size = Size::new(640, 360)?;
+        let mut attempts = Vec::new();
+        let mut config = StreamConfig::new(1, 30, 4000, VideoSet::HEVC | VideoSet::AV1);
+        let result = open_video::<()>(config, size, |s| {
+            attempts.push(s.video().unwrap());
+            bail!("unsupported")
+        })?;
+        assert!(result.is_none());
+        assert_eq!(attempts, [Av1, Hevc]);
+        config.require_video = true;
+        let err = open_video::<()>(config, size, |_| bail!("unsupported")).unwrap_err();
+        assert!(err.to_string().contains("AV1") && err.to_string().contains("HEVC"));
+        config.decoders = VideoSet::NONE;
+        assert!(open_video::<()>(config, size, |_| unreachable!()).is_err());
+        config.require_video = false;
+        assert!(open_video::<()>(config, size, |_| unreachable!())?.is_none());
+        config.path = Path::VideoOnly;
+        assert!(open_video::<()>(config, size, |_| unreachable!()).is_err());
+        Ok(())
     }
 }

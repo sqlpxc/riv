@@ -14,7 +14,7 @@ riv-hybrid.workspace = true
 anyhow = "1"
 libloading = "0.8"
 riv-hybrid.workspace = true
-rusty_nvenc = "=0.6.1"
+rusty_nvenc = "=0.7.0"
 windows = { version = "0.62.2", features = [
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct3D_Fxc",

@@ -59,13 +59,31 @@ fn pair() -> (Sender, Receiver, Mock) {
 }
 
 #[test]
-fn negotiation_and_header() {
+fn static_and_probed_encoders_use_the_same_preference() {
     use Video::*;
+    let advertised = VideoSet::H264 | VideoSet::HEVC | VideoSet::H264 | VideoSet::AV1;
+    assert_eq!(advertised.iter().collect::<Vec<_>>(), [Av1, Hevc, H264]);
+    assert_eq!(Video::negotiate(VideoSet::ALL, advertised), Some(Av1));
     assert_eq!(
-        Video::negotiate(&[Hevc, Av1, H264], &[H264, Hevc]),
+        Video::negotiate(VideoSet::H264 | VideoSet::HEVC, advertised),
         Some(Hevc)
     );
-    assert_eq!(Video::negotiate(&[Av1], &[Hevc]), None);
+    assert_eq!(Video::negotiate(VideoSet::H264, VideoSet::AV1), None);
+    assert_eq!(Video::negotiate(VideoSet::ALL, VideoSet::default()), None);
+    assert_eq!(VideoSet::from_bits(0xff), VideoSet::ALL);
+    assert_eq!(VideoSet::from_bits(0b11), VideoSet::NONE);
+    for (codec, bits) in [(Av1, 4), (Hevc, 8), (H264, 16)] {
+        assert_eq!(VideoSet::only(codec).bits(), bits);
+        assert_eq!(
+            Video::negotiate(advertised, VideoSet::from_bits(bits)),
+            Some(codec)
+        );
+    }
+}
+
+#[test]
+fn negotiation_and_header() {
+    use Video::*;
     let h = session().header();
     assert_eq!(
         h,
